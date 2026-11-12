@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -51,7 +50,7 @@ var monitoringUpCmd = &cobra.Command{
 			return err
 		}
 		abs, _ := filepath.Abs(flagDir)
-		ctx := context.Background()
+		ctx := cmd.Context()
 		runner := monitoringRunner(flagMonitoringDryRun)
 
 		// Dry run: show what would be rendered and run, touch nothing.
@@ -103,7 +102,7 @@ var monitoringDownCmd = &cobra.Command{
 			return nil
 		}
 		runner := monitoringRunner(flagMonitoringDryRun)
-		ctx := context.Background()
+		ctx := cmd.Context()
 		if err := runner.Down(ctx, dir, flagMonitoringVolumes); err != nil {
 			notifyDiscord(ctx, "monitoring down failed", "error", err.Error())
 			return err

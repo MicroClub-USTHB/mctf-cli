@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,7 +106,7 @@ var solveCmd = &cobra.Command{
 			return fmt.Errorf("either pass <category>/<slug> or use --all")
 		}
 
-		ctx := context.Background()
+		ctx := cmd.Context()
 		opts := solve.Options{Timeout: flagSolveTimeout, Instance: instTarget}
 		if !flagJSON {
 			opts.Stdout = os.Stdout

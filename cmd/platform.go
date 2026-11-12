@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bufio"
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -115,7 +114,7 @@ var platformSyncCmd = &cobra.Command{
 			return err
 		}
 
-		return target.Sync(context.Background(), platform.SyncRequest{
+		return target.Sync(cmd.Context(), platform.SyncRequest{
 			Config:         cfg,
 			Challenges:     challs,
 			CategoryFilter: flagSyncCat,
@@ -193,7 +192,7 @@ var platformConfigureCmd = &cobra.Command{
 			return nil
 		}
 
-		if err := target.Configure(context.Background(), platform.EventConfig{
+		if err := target.Configure(cmd.Context(), platform.EventConfig{
 			Name:        cfg.Event.Name,
 			Description: cfg.Event.Description,
 			StartAt:     cfg.Event.StartAt,
@@ -256,7 +255,7 @@ var platformUnsyncCmd = &cobra.Command{
 			}
 		}
 
-		ctx := context.Background()
+		ctx := cmd.Context()
 		t, err := target.ResolveUnsync(ctx, category, slug, wantName)
 		if err != nil {
 			return err

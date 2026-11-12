@@ -154,7 +154,7 @@ var deployCmd = &cobra.Command{
 										o.ComposeFile = filepath.Join(o.Cwd, "docker-compose.mctf.yml")
 									}
 								}
-								if err := deploy.ApplyDown(context.Background(), activeRunner, orphans, false); err != nil {
+								if err := deploy.ApplyDown(cmd.Context(), activeRunner, orphans, false); err != nil {
 									fmt.Fprintf(os.Stderr, "warning: orphan cleanup failed: %v\n", err)
 								}
 							}
@@ -183,7 +183,7 @@ var deployCmd = &cobra.Command{
 			}
 		}
 
-		ctx := context.Background()
+		ctx := cmd.Context()
 
 		// Lifecycle plugins (best-effort; a no-op without a `plugins:` block).
 		pm := plugin.Load(ctx, cfg.Plugins, plugin.Options{HostVersion: version, Dir: flagDir})
@@ -392,7 +392,7 @@ var downCmd = &cobra.Command{
 
 		printPlan("down", plan)
 
-		ctx := context.Background()
+		ctx := cmd.Context()
 		// Use translated compose when registry is configured and the
 		// generated file exists; otherwise fall back to the original.
 		if cfg.Registry != nil && cfg.Registry.URL != "" {
