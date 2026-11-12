@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 
@@ -36,11 +35,13 @@ func init() {
 }
 
 func runRelease(cmd *cobra.Command, version string, dryRun bool) error {
+	return runReleaseIn(cmd, flagDir, version, dryRun)
+}
+
+func runReleaseIn(cmd *cobra.Command, dir, version string, dryRun bool) error {
 	if err := release.ValidateVersion(version); err != nil {
 		return err
 	}
-
-	dir := flagDir
 
 	branch, err := gitCommand(dir, "branch", "--show-current")
 	if err != nil {
@@ -98,7 +99,7 @@ func runRelease(cmd *cobra.Command, version string, dryRun bool) error {
 	}
 
 	if !confirmYes(
-		os.Stdin,
+		cmd.InOrStdin(),
 		cmd.ErrOrStderr(),
 		fmt.Sprintf("Create annotated tag %s and push it to origin?", version),
 	) {
@@ -114,11 +115,8 @@ func runRelease(cmd *cobra.Command, version string, dryRun bool) error {
 	}
 
 	if _, err := gitCommand(dir, "push", "origin", version); err != nil {
-		return fmt.Errorf(
-			"tag %s was created locally, but pushing it failed: %w",
-			version,
-			err,
-		)
+		_, _ = gitCommand(dir, "tag", "-d", version)
+		return fmt.Errorf("push tag %s to origin: %w (deleted local tag)", version, err)
 	}
 
 	fmt.Fprintf(out, "Release tag %s was created and pushed to origin.\n", version)
