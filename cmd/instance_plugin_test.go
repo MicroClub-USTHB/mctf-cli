@@ -61,3 +61,17 @@ func TestInstanceSpawnPayload_NilConfigSafe(t *testing.T) {
 		t.Errorf("InstanceID = %q, want inst-1", payload.InstanceID)
 	}
 }
+
+func TestComposeFileForSlug_Malformed(t *testing.T) {
+	cases := []string{
+		"noslash",
+		"",
+		"justaslugwithoutcategory",
+	}
+	for _, c := range cases {
+		_, err := composeFileForSlug(c)
+		if err == nil {
+			t.Errorf("expected error for malformed slug %q, got nil", c)
+		}
+	}
+}
