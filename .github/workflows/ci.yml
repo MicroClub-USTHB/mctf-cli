@@ -33,6 +33,9 @@ jobs:
           go-version: "1.23"
           cache: true
 
+      - name: verify go modules are tidy
+        run: go mod tidy && git diff --exit-code go.mod go.sum
+
       - run: go vet ./...
       - name: test with race detector and coverage
         run: go test -race -coverprofile=coverage.out -covermode=atomic ./...
