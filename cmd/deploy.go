@@ -115,7 +115,7 @@ var deployCmd = &cobra.Command{
 		}
 
 		// Load target plan
-		plan, runner, _, err := loadPlanAndRunner(targetDir, targetSHA, flagDeployDryRun)
+		plan, runner, _, err := loadPlanAndRunner(targetDir, targetSHA, flagDeployDryRun, flagDeployCat, flagDeploySlug)
 		if err != nil {
 			return err
 		}
@@ -132,7 +132,7 @@ var deployCmd = &cobra.Command{
 						}
 					}()
 					if err := mctfgit.Archive(flagDir, "mctf-deploy-active", tempDirActive); err == nil {
-						activePlan, activeRunner, _, err := loadPlanAndRunner(tempDirActive, activeSHA, flagDeployDryRun)
+						activePlan, activeRunner, _, err := loadPlanAndRunner(tempDirActive, activeSHA, flagDeployDryRun, flagDeployCat, flagDeploySlug)
 						if err == nil {
 							// Compute orphans: in activePlan but not in plan
 							targetMap := make(map[string]bool)
@@ -296,7 +296,7 @@ func kubeDeployHookPayload(
 	return p
 }
 
-func loadPlanAndRunner(dir, sha string, dryRun bool) ([]deploy.Unit, deploy.Runner, *config.Config, error) {
+func loadPlanAndRunner(dir, sha string, dryRun bool, catFilter, slugFilter string) ([]deploy.Unit, deploy.Runner, *config.Config, error) {
 	cfg, err := config.Load(dir)
 	if err != nil {
 		return nil, nil, nil, err
@@ -306,8 +306,8 @@ func loadPlanAndRunner(dir, sha string, dryRun bool) ([]deploy.Unit, deploy.Runn
 		return nil, nil, nil, err
 	}
 	opts := deploy.Options{
-		CategoryFilter: flagDeployCat,
-		SlugFilter:     flagDeploySlug,
+		CategoryFilter: catFilter,
+		SlugFilter:     slugFilter,
 		ImageTag:       sha,
 	}
 	plan, err := deploy.Plan(cfg, dir, challs, opts)
@@ -379,9 +379,8 @@ var downCmd = &cobra.Command{
 		}
 
 		// Reuse the deploy planner with the down-specific filters.
-		flagDeployCat, flagDeploySlug = flagDownCat, flagDownSlug
 		targetSHA, _ := mctfgit.GetSHA(flagDir, "HEAD")
-		plan, runner, cfg, err := loadPlanAndRunner(flagDir, targetSHA, flagDownDryRun)
+		plan, runner, cfg, err := loadPlanAndRunner(flagDir, targetSHA, flagDownDryRun, flagDownCat, flagDownSlug)
 		if err != nil {
 			return err
 		}
