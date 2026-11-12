@@ -1,12 +1,15 @@
 package deploy
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/MicroClub-USTHB/mctf-cli/internal/build"
 )
 
 func TestTranslateCompose(t *testing.T) {
@@ -131,5 +134,66 @@ func TestTranslateCompose_PreservesThirdPartyServices(t *testing.T) {
 	var parsed map[string]any
 	if err := yaml.Unmarshal(out, &parsed); err != nil {
 		t.Fatalf("generated compose is invalid YAML: %v", err)
+	}
+}
+
+func TestBuildAndTranslate_ConsistentImageRef(t *testing.T) {
+	registry := "ghcr.io/MicroClub"
+	eventSlug := "MCTF-5-0"
+	cat := "Crypto"
+	slug := "Tji_karta"
+	tag := "sha12345"
+
+	// 1. Build canonical image reference
+	buildImg := build.ImageRef(registry, eventSlug, cat, slug, tag)
+
+	// 2. Translate compose with Unit
+	cwd := t.TempDir()
+	originalCompose := filepath.Join(cwd, "docker-compose.yml")
+	if err := os.WriteFile(originalCompose, []byte("services:\n  app:\n    build: .\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	u := Unit{
+		Challenge:   cat + "/" + slug,
+		Category:    cat,
+		Slug:        slug,
+		EventSlug:   eventSlug,
+		ProjectName: fmt.Sprintf("mctf-%s-%s-%s", strings.ToLower(eventSlug), strings.ToLower(cat), strings.ToLower(slug)),
+		ComposeFile: originalCompose,
+		Cwd:         cwd,
+		ImageTag:    tag,
+	}
+
+	if err := TranslateCompose(u, registry); err != nil {
+		t.Fatalf("TranslateCompose failed: %v", err)
+	}
+
+	out, err := os.ReadFile(filepath.Join(cwd, "docker-compose.mctf.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var parsed struct {
+		Services map[string]struct {
+			Image string `yaml:"image"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(out, &parsed); err != nil {
+		t.Fatalf("unmarshal generated compose: %v", err)
+	}
+
+	appService, ok := parsed.Services["app"]
+	if !ok {
+		t.Fatalf("app service missing in translated compose")
+	}
+
+	if appService.Image != buildImg {
+		t.Errorf("image mismatch between build and translate:\n  build:     %q\n  translate: %q", buildImg, appService.Image)
+	}
+
+	// Verify both are completely lowercase
+	if appService.Image != strings.ToLower(appService.Image) {
+		t.Errorf("translated image contains uppercase characters: %q", appService.Image)
 	}
 }

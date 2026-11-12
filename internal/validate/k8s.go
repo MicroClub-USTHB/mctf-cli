@@ -3,6 +3,7 @@ package validate
 import (
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
 )
@@ -64,7 +65,7 @@ func NodePortFor(cfg *config.Config, category string, port int) (int, error) {
 
 // K8sResourceName builds the Kubernetes resource name for a challenge.
 func K8sResourceName(eventSlug, category, slug string) string {
-	return fmt.Sprintf("mctf-%s-%s-%s", eventSlug, category, slug)
+	return strings.ToLower(fmt.Sprintf("mctf-%s-%s-%s", eventSlug, category, slug))
 }
 
 // CheckK8sName reports why name is not usable as a Kubernetes Service /

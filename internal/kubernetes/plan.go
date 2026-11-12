@@ -10,6 +10,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/MicroClub-USTHB/mctf-cli/internal/build"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/validate"
@@ -171,7 +172,7 @@ func resolveImage(c *challenge.Challenge, cfg *config.Config, registry string) (
 	if registry == "" {
 		return "", fmt.Errorf("no image: field in docker-compose.yml and registry.url not set — cannot resolve image for kubernetes deploy")
 	}
-	return fmt.Sprintf("%s/%s-%s-%s:latest", registry, cfg.Event.Slug, c.CategoryDir, c.Slug), nil
+	return build.ImageRef(registry, cfg.Event.Slug, c.CategoryDir, c.Slug, "latest"), nil
 }
 
 func parseSeconds(s string, def int) int {
