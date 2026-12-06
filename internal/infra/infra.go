@@ -20,7 +20,9 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/instancer"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/validate"
 )
 
@@ -111,7 +113,7 @@ func OptionsFromConfig(cfg *config.Config, eventRoot string) (Options, error) {
 		o.SSHPublicKey = filepath.ToSlash(o.SSHPublicKey)
 	}
 
-	ports, err := FirewallPorts(cfg)
+	ports, err := FirewallPorts(cfg, hasInstancedChallenges(cfg, eventRoot))
 	if err != nil {
 		return Options{}, err
 	}
@@ -139,11 +141,29 @@ func (r portRange) String() string {
 	return fmt.Sprintf("%d-%d", r.min, r.max)
 }
 
+// hasInstancedChallenges reports whether the event under eventRoot has at
+// least one per-team (instanced) challenge. Discovery errors count as
+// "none": validation reports them, and the firewall stays closed rather
+// than failing the plan.
+func hasInstancedChallenges(cfg *config.Config, eventRoot string) bool {
+	challs, _, err := challenge.Discover(eventRoot, cfg.ChallengesDir)
+	if err != nil {
+		return false
+	}
+	for _, c := range challs {
+		if c.Archetype == challenge.ArchetypeInstanced {
+			return true
+		}
+	}
+	return false
+}
+
 // FirewallPorts returns the inbound TCP ports the server firewall opens,
 // as sorted, merged ports / ranges: ssh (22, plus deploy.ssh.port when
 // set), http/https for ingress, every active category's challenge port
-// range, and any extra infra.open_ports.
-func FirewallPorts(cfg *config.Config) ([]string, error) {
+// range, the instancer's host-port range when the event has instanced
+// challenges, and any extra infra.open_ports.
+func FirewallPorts(cfg *config.Config, instanced bool) ([]string, error) {
 	ranges := []portRange{{22, 22}, {80, 80}, {443, 443}}
 	if cfg.Deploy != nil && cfg.Deploy.SSH != nil && cfg.Deploy.SSH.Port != 0 {
 		ranges = append(ranges, portRange{cfg.Deploy.SSH.Port, cfg.Deploy.SSH.Port})
@@ -152,6 +172,9 @@ func FirewallPorts(cfg *config.Config) ([]string, error) {
 		if !info.Range.Empty() {
 			ranges = append(ranges, portRange{info.Range.Min, info.Range.Max})
 		}
+	}
+	if instanced {
+		ranges = append(ranges, portRange{instancer.DefaultHostPortStart, instancer.DefaultHostPortEnd})
 	}
 	if cfg.Infra != nil {
 		for _, s := range cfg.Infra.OpenPorts {

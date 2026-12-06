@@ -95,7 +95,7 @@ func TestFirewallPorts(t *testing.T) {
 	}
 	cfg.Infra.OpenPorts = []string{"8443", "25000-25010", "443"}
 
-	got, err := FirewallPorts(cfg)
+	got, err := FirewallPorts(cfg, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,11 +105,47 @@ func TestFirewallPorts(t *testing.T) {
 	}
 }
 
+func TestFirewallPorts_Instanced(t *testing.T) {
+	got, err := FirewallPorts(eventCfg("hetzner"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append(append([]string{}, corePorts...), "30000-32999")
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ports = %v, want %v", got, want)
+	}
+}
+
+func TestOptionsFromConfig_OpensInstancerRangeForInstancedEvent(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", "examples", "sample-event"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Infra = &config.Infra{Provider: "hetzner"}
+	o, err := OptionsFromConfig(cfg, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range o.Ports {
+		if p == "30000-32999" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("sample event has instanced challenges; ports %v should include 30000-32999", o.Ports)
+	}
+}
+
 func TestFirewallPorts_InvalidOpenPorts(t *testing.T) {
 	for _, bad := range []string{"http", "0", "70000", "200-100", "1-", "-5"} {
 		cfg := eventCfg("hetzner")
 		cfg.Infra.OpenPorts = []string{bad}
-		if _, err := FirewallPorts(cfg); err == nil {
+		if _, err := FirewallPorts(cfg, false); err == nil {
 			t.Errorf("open_ports %q: expected an error", bad)
 		}
 	}
