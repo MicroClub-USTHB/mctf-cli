@@ -8,7 +8,7 @@ Anyone with write access to `MicroClub-USTHB/mctf-cli`. If you're a challenge au
 
 ## Prerequisites
 
-- **Go 1.23+**
+- **Go 1.27.4+** (the version in `go.mod`; `go` downloads it automatically when `GOTOOLCHAIN=auto`)
 - **GNU make** (any recent version)
 - **git**
 - **Python 3.10+** with `pyyaml` and `jsonschema` (only needed if you run the script-based sanity checks locally — CI runs them either way)
@@ -174,7 +174,7 @@ All four must be green. If you can't get them green locally, push the WIP branch
 
 ## Releases
 
-Releases are published automatically via **GoReleaser** on git tags `vX.Y.Z`. Releases produce cross-compiled binaries, `.deb` and `.rpm` packages, Homebrew taps, and Docker images on GHCR. See [`docs/RELEASING.md`](docs/RELEASING.md) for the release checklist and process.
+Releases are published automatically via **GoReleaser** on git tags `vX.Y.Z`. Releases produce cross-compiled binaries, `.deb` and `.rpm` packages and a Docker image on GHCR; the Homebrew cask and Scoop manifest are published once their repos and tokens are set up. See [`docs/RELEASING.md`](docs/RELEASING.md) for the release checklist and process.
 
 ## Questions
 

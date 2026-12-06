@@ -88,7 +88,56 @@ jobs:
 
       - run: docker version && docker compose version
 
+      # pwn/baby-overflow runs redpwn/jail, whose nsjail sandbox creates
+      # user namespaces. Ubuntu >= 23.10 (this runner) strips capabilities
+      # from user namespaces created by unconfined processes through
+      # AppArmor, which makes the jail fail with "mount(...): Permission
+      # denied". See docs/spec/infra.md (pwn jails).
+      - name: allow user namespaces for redpwn/jail
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - run: make test-e2e
+
+  vuln:
+    name: vuln (govulncheck)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  release:
+    name: release (goreleaser check + snapshot)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: check
+
+      # A snapshot builds every archive, package and the docker image and
+      # publishes nothing, so a broken release config fails here, not on
+      # the tag. (--skip=publish would not build the dockers_v2 image.)
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --snapshot --clean
 
   schemas:
     name: schemas (python sanity check)

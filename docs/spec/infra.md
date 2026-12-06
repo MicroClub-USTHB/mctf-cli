@@ -125,7 +125,33 @@ In any case, bind admin services
 (CTFd admin, databases, monitoring) to `127.0.0.1` or a private interface
 rather than `0.0.0.0`.
 
-## Rendered layout and state
+## Pwn jails on Ubuntu 23.10+
+
+Challenges built on [redpwn/jail](https://github.com/redpwn/jail) (for example
+`pwn/baby-overflow` in the sample event) sandbox each connection with nsjail,
+which creates user namespaces. Ubuntu 23.10 and later, including the default
+`ubuntu-24.04` / `ubuntu-24-04-x64` images, set
+`kernel.apparmor_restrict_unprivileged_userns=1`. With it, every connection
+fails and the container logs show:
+
+```
+initCloneNs(): mount('/', '/', NULL, MS_REC|MS_PRIVATE, NULL): Permission denied
+```
+
+`mctf infra` does not change this setting. On a host that runs jailed
+challenges, turn it off:
+
+```bash
+echo 'kernel.apparmor_restrict_unprivileged_userns = 0' | sudo tee /etc/sysctl.d/60-mctf-userns.conf
+sudo sysctl --system
+```
+
+This restores the user-namespace behavior of older Ubuntu releases and most
+other distributions. It widens the kernel attack surface for local users on
+the host, so apply it only to dedicated challenge hosts. The CI `e2e` job sets
+it to run the sample jail.
+
+
 
 ```
 .mctf/infra/

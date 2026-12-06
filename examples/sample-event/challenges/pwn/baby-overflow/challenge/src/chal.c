@@ -5,7 +5,8 @@
 
 void win(void) {
     char buf[128];
-    FILE *f = fopen("/srv/app/flag.txt", "r");
+    /* /srv/app/flag.txt in the image; the jail's root is /srv. */
+    FILE *f = fopen("/app/flag.txt", "r");
     if (!f) { puts("flag missing"); exit(1); }
     fgets(buf, sizeof(buf), f);
     fputs(buf, stdout);

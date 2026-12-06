@@ -20,29 +20,25 @@ generated, never hand-edited.
 
 ## Install
 
+Download a binary, `.deb` or `.rpm` for Linux, macOS or Windows from the
+[releases page](https://github.com/MicroClub-USTHB/mctf-cli/releases), or:
+
 ```sh
-# Homebrew (macOS / Linux)
-brew install MicroClub-USTHB/tap/mctf
+# Go (1.27.4+)
+go install github.com/MicroClub-USTHB/mctf-cli/cmd/mctf@latest
 
-# Scoop (Windows)
-scoop bucket add microclub https://github.com/MicroClub-USTHB/scoop-bucket
-scoop install mctf
-
-# Go
-go install github.com/MicroClub-USTHB/mctf-cli@latest
-
-# Docker
+# Docker (linux/amd64)
 docker run --rm -v "$PWD:/event" -w /event ghcr.io/microclub-usthb/mctf:latest validate
 ```
 
-Or grab a binary / `.deb` / `.rpm` from the
-[releases page](https://github.com/MicroClub-USTHB/mctf-cli/releases).
+macOS binaries are not notarized: if Gatekeeper blocks `mctf`, run
+`xattr -d com.apple.quarantine ./mctf`.
 
 ### From source
 
 ```sh
 git clone https://github.com/MicroClub-USTHB/mctf-cli.git
-cd mctf-cli && make build   # produces ./mctf   (needs Go 1.23+ and make)
+cd mctf-cli && make build   # produces ./mctf   (needs Go 1.27.4+ and make)
 ```
 
 ## Quick start
@@ -101,8 +97,8 @@ Run `mctf --help` for the full command set, or see
   receive lifecycle hooks (`before_deploy` / `after_deploy`, `before_down` / `after_down`,
   `before_build` / `after_build`, `on_instance_spawn`, `on_health_failure`) with optional
   blocking veto mode (`required: true`); best-effort and crash-isolated. See [`docs/spec/plugins.md`](docs/spec/plugins.md).
-- Releases ship cross-platform binaries, `.deb`/`.rpm`, a Homebrew cask, a
-  Scoop manifest, and a GHCR image via goreleaser.
+- Releases ship cross-platform binaries, `.deb`/`.rpm` packages and a GHCR
+  image via goreleaser.
 
 See the [backlog issues](https://github.com/MicroClub-USTHB/mctf-cli/issues) for
 what's planned (`mctf infra` clusters and DNS, per-team instancer network isolation, …).

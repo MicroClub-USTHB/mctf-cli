@@ -54,7 +54,21 @@ All features below are merged into `develop` and pass CI. Not yet released to `m
 
 - **`feat`: goreleaser-based releases** — tagging `vX.Y.Z` builds cross-platform binaries (linux/macOS/windows × amd64/arm64), archives + checksums, Linux packages (`.deb`/`.rpm`), a Homebrew cask pushed to `MicroClub-USTHB/homebrew-tap`, a Scoop manifest pushed to `MicroClub-USTHB/scoop-bucket`, and a Docker image at `ghcr.io/microclub-usthb/mctf:<version>` (and `:latest`) for CI pipelines. Version/commit/date are injected into `cmd.*` via ldflags. See `docs/RELEASING.md`. The cask and Scoop manifest pushes are skipped automatically until `HOMEBREW_TAP_TOKEN` and `SCOOP_BUCKET_TOKEN` are configured, so releases work before the tap/bucket exist.
 
+### Security
+
+- `fix(infra)`: servers provisioned by `mctf infra` install `mctf-host-isolation.service`, which rejects new connections from docker bridge networks to the host (`INPUT`), so a compromised challenge container can no longer reach sshd, CTFd or databases through its gateway IP. Published ports, egress and DNS are unaffected. See `docs/spec/infra.md` (#78).
+- `fix(deploy)`: `deploy.resources` (`cpu`, `memory`, `pids`) is now enforced in docker/ssh deploys and per-team instances as compose `cpus` / `mem_limit` / `pids_limit`; it was previously only honored on Kubernetes (#80).
+
 ### Fixes & Refactors
+
+- `fix(instancer)`: the instance store is locked across processes (`flock`) and reloaded before each write, so concurrent spawns no longer lose instances or resurrect deleted ones (#79).
+- `fix(infra)`: the firewall opens the instancer host-port range (`30000-32999`) when the event has instanced challenges (#77).
+- `fix(instance)`: `mctf instance spawn` works with a relative event directory, and `--host-port-range` accepts a single port (`31337-31337`) and rejects ports outside 1-65535.
+- `fix(cmd)`: commands receive a context cancelled on SIGINT/SIGTERM.
+- `fix(build)`: OCI image references are lowercased; uppercase slugs are rejected.
+- `fix(validate)`: `SEC003` exempts jail runtime images (`redpwn/jail`), which start as root and drop privileges per connection.
+- `fix(examples)`: `pwn/baby-overflow` builds and runs again (`ghcr.io/redpwn/jail`, `libc6-dev`, pinned `linux/amd64`, `privileged` allowlisted, a root filesystem in `/srv`, flag read at its in-jail path). Jailed challenges need `kernel.apparmor_restrict_unprivileged_userns=0` on Ubuntu 23.10+ hosts; see `docs/spec/infra.md`.
+- `feat`: `go install github.com/MicroClub-USTHB/mctf-cli/cmd/mctf@latest` installs a binary named `mctf`, and `mctf version` reports the module version for such builds.
 
 - `fix(k8s)`: Challenge IDs separator normalized with forward slashes (`category/slug`) on every OS, preventing Windows backslash regressions in manifest generators and labels.
 - `fix(infra)`: Propagate cobra context to Terraform executions, normalize SSH key paths (`~` expansion), and fix macOS `/var` vs `/private/var` symlink comparison in tests.
@@ -65,6 +79,9 @@ All features below are merged into `develop` and pass CI. Not yet released to `m
 - `fix(generate)`: `shouldEmitPrometheus()` guard added — `monitoring/prometheus.yml` is no longer emitted for static-only events.
 
 ### Tests & CI
+
+- `test(e2e)`: `TestE2E_InstancedJail` spawns `pwn/baby-overflow` through the local instancer on linux/amd64, checks its memory limit and talks to the jail over TCP.
+- `ci`: golangci-lint v2.15.0 built with the runner's Go (Go 1.27 support); new `govulncheck` and goreleaser `check` + `--snapshot` jobs on every PR; the release workflow re-runs vet, tests and govulncheck before publishing. goreleaser config migrated off deprecated properties (`dockers` → `dockers_v2` built with buildx, cask `hooks.post.install` → `install_steps`).
 
 - `test(e2e)`: Added dedicated end-to-end integration test suite (`e2e/`) exercising the full lifecycle: validate → generate → build → scan → deploy → solve → down against a live Docker daemon.
 - `ci`: Atomic coverage profiling with step summaries, artifact uploads, Codecov integration, and a dedicated `e2e` pipeline job.
