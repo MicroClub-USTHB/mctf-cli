@@ -10,6 +10,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/build"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 )
 
 func TestTranslateCompose(t *testing.T) {
@@ -195,5 +196,73 @@ func TestBuildAndTranslate_ConsistentImageRef(t *testing.T) {
 	// Verify both are completely lowercase
 	if appService.Image != strings.ToLower(appService.Image) {
 		t.Errorf("translated image contains uppercase characters: %q", appService.Image)
+	}
+}
+
+// translateLimits runs TranslateCompose on compose with the given
+// resources and registry, and returns the decoded services.
+func translateLimits(t *testing.T, compose string, r *challenge.Resources, registry string) map[string]map[string]any {
+	t.Helper()
+	cwd := t.TempDir()
+	src := filepath.Join(cwd, "docker-compose.yml")
+	if err := os.WriteFile(src, []byte(compose), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	u := Unit{ComposeFile: src, Cwd: cwd, ProjectName: "mctf-evt-pwn-chall", ImageTag: "abc", Resources: r}
+	if err := TranslateCompose(u, registry); err != nil {
+		t.Fatalf("TranslateCompose: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(cwd, "docker-compose.mctf.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Services map[string]map[string]any `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Services
+}
+
+func TestTranslateCompose_InjectsResourceLimits(t *testing.T) {
+	compose := `services:
+  app:
+    build: .
+  db:
+    image: postgres:16
+`
+	r := &challenge.Resources{CPU: "0.25", Memory: "64M", PIDs: 32}
+	for _, registry := range []string{"", "registry.example.com"} {
+		svc := translateLimits(t, compose, r, registry)
+		app := svc["app"]
+		if app["cpus"] != 0.25 || app["mem_limit"] != "64M" || app["pids_limit"] != 32 {
+			t.Errorf("registry=%q: app limits = cpus %v mem_limit %v pids_limit %v", registry, app["cpus"], app["mem_limit"], app["pids_limit"])
+		}
+		if _, ok := svc["db"]["mem_limit"]; ok {
+			t.Errorf("registry=%q: third-party service db should not get limits", registry)
+		}
+		_, hasBuild := app["build"]
+		if registry == "" && !hasBuild {
+			t.Errorf("simple mode must keep the build section")
+		}
+		if registry != "" && hasBuild {
+			t.Errorf("registry mode must strip the build section")
+		}
+	}
+}
+
+func TestTranslateCompose_ComposeLimitsWin(t *testing.T) {
+	compose := `services:
+  app:
+    build: .
+    mem_limit: 256m
+`
+	svc := translateLimits(t, compose, &challenge.Resources{CPU: "0.5", Memory: "64M"}, "")
+	if got := svc["app"]["mem_limit"]; got != "256m" {
+		t.Errorf("mem_limit = %v, want the compose file's 256m", got)
+	}
+	if got := svc["app"]["cpus"]; got != 0.5 {
+		t.Errorf("cpus = %v, want 0.5 from the manifest", got)
 	}
 }

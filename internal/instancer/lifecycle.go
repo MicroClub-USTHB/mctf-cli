@@ -24,6 +24,9 @@ type SpawnSpec struct {
 	Env           map[string]string // PORT_<n>, FLAG, TEAM_ID, INSTANCE_ID
 	Ports         map[int]int       // internal -> host (for store.Put)
 	ExpiresAt     time.Time
+	// Resources are the manifest's deploy.resources, applied to the
+	// compose project as cpus / mem_limit / pids_limit at spawn.
+	Resources *challenge.Resources
 }
 
 // SpawnOptions configures a spawn.
@@ -117,6 +120,7 @@ func PlanSpawn(cfg *config.Config, c *challenge.Challenge, teamID string, alloca
 		ComposeFile:   filepath.Join(c.ChallengeDir, "docker-compose.yml"),
 		Ports:         map[int]int{internal: hostPort},
 		ExpiresAt:     now().Add(timeout).UTC(),
+		Resources:     c.Manifest.Deploy.Resources,
 		Env: map[string]string{
 			fmt.Sprintf("PORT_%d", internal): fmt.Sprintf("%d", hostPort),
 			"INSTANCE_ID":                    id,

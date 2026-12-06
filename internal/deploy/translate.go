@@ -9,12 +9,21 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/build"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 )
 
 // TranslateCompose reads the docker-compose.yml file from the unit's
-// Cwd, removes 'build' sections, and injects the registry-pinned image
-// with an immutable literal tag (u.ImageTag). It writes the result to
-// docker-compose.mctf.yml in the same directory.
+// Cwd and writes docker-compose.mctf.yml in the same directory. For
+// every service the challenge builds itself (it has a 'build' section):
+//
+//   - the manifest's deploy.resources are added as cpus / mem_limit /
+//     pids_limit, unless the service already sets them;
+//   - when registryURL is set, the build section is removed and the
+//     registry-pinned image is injected with an immutable literal tag
+//     (u.ImageTag).
+//
+// With an empty registryURL the services keep their build sections, so
+// simple (no-registry) deploys still build locally but run with limits.
 //
 // The tag is written literally (e.g. :a1b2c3d), not as a ${IMAGE_TAG}
 // variable, so the generated file is a self-contained, reproducible
@@ -63,6 +72,12 @@ func TranslateCompose(u Unit, registryURL string) error {
 				}
 				if !hasBuild {
 					// Leave third-party services (e.g. databases) untouched
+					continue
+				}
+
+				challenge.AppendComposeLimits(serviceMap,
+					challenge.MissingComposeLimits(serviceMap, u.Resources.ComposeLimits()))
+				if registryURL == "" {
 					continue
 				}
 
