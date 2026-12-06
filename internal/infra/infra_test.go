@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
 )
 
@@ -356,5 +358,44 @@ func TestNewTerraformRunner_MissingBinary(t *testing.T) {
 	_, err := NewTerraformRunner()
 	if err == nil || !strings.Contains(err.Error(), "--dry-run") {
 		t.Errorf("err = %v, want a not-found error pointing at --dry-run", err)
+	}
+}
+
+func TestCloudInit_InstallsHostIsolation(t *testing.T) {
+	raw := CloudInit()
+	if !bytes.HasPrefix(raw, []byte("#cloud-config\n")) {
+		t.Fatalf("cloud-init must start with #cloud-config")
+	}
+	var doc struct {
+		WriteFiles []struct {
+			Path        string `yaml:"path"`
+			Permissions string `yaml:"permissions"`
+			Content     string `yaml:"content"`
+		} `yaml:"write_files"`
+		RunCmd []string `yaml:"runcmd"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("cloud-init is not valid YAML: %v\n%s", err, raw)
+	}
+	files := map[string]string{}
+	for _, f := range doc.WriteFiles {
+		files[f.Path] = f.Content
+		if f.Path == "/usr/local/sbin/mctf-host-isolation" && f.Permissions != "0755" {
+			t.Errorf("isolation script permissions = %q, want 0755", f.Permissions)
+		}
+	}
+	if got := files["/usr/local/sbin/mctf-host-isolation"]; got != HostIsolationScript {
+		t.Errorf("isolation script round-trip mismatch:\n%s", got)
+	}
+	if got := files["/etc/systemd/system/mctf-host-isolation.service"]; got != hostIsolationUnit {
+		t.Errorf("systemd unit round-trip mismatch:\n%s", got)
+	}
+	if !strings.Contains(strings.Join(doc.RunCmd, "\n"), "systemctl enable --now mctf-host-isolation.service") {
+		t.Errorf("runcmd does not enable the isolation service: %v", doc.RunCmd)
+	}
+	for _, want := range []string{"-i \"$ifc\" -j MCTF-HOST-ISOLATION", "ESTABLISHED,RELATED -j RETURN", "'br-+' docker0"} {
+		if !strings.Contains(HostIsolationScript, want) {
+			t.Errorf("isolation script missing %q", want)
+		}
 	}
 }

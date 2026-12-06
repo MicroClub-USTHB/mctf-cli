@@ -82,6 +82,8 @@ For both providers:
   outbound TCP, UDP, and ICMP is allowed.
 - cloud-init user data that installs `docker.io` and `docker-compose-v2` and
   starts docker, so the host is ready for `deploy.mode: ssh` once it boots.
+  It also installs the `mctf-host-isolation` systemd service (see
+  [Host isolation](#host-isolation)).
 
 Terraform outputs `ipv4` and `ipv6`. After `apply`, read the address with:
 
@@ -91,6 +93,37 @@ terraform -chdir=.mctf/infra output ipv4
 
 Then set `deploy.ssh.host` to it and point the event DNS (`event.domain` and
 its challenge subdomains) at it.
+
+## Host isolation
+
+Every container can reach the host through its network gateway
+(`172.x.0.1`). Docker keeps different bridge networks apart, but anything on
+the host that listens on `0.0.0.0` (sshd, CTFd, PostgreSQL, Redis, …) is
+reachable from a challenge container. A team that gets code execution in a
+challenge could then probe or brute-force those services.
+
+Servers created by `mctf infra` run `/usr/local/sbin/mctf-host-isolation` at
+boot (`mctf-host-isolation.service`). It adds a `MCTF-HOST-ISOLATION` chain to
+the host's `INPUT` chain for every docker bridge interface (`br-+`, `docker0`).
+The chain rejects new connections from containers to the host, and allows
+replies to connections the host opened. It does not change:
+
+- published challenge ports, which players reach from the internet as before;
+- container egress and DNS;
+- traffic between containers, which docker's own rules already govern.
+
+Filtering `DOCKER-USER` would not work here: that chain only sees forwarded
+traffic, and a packet addressed to the gateway IP is delivered to the host, so
+it goes through `INPUT`.
+
+On a server you provisioned yourself (`deploy.mode: ssh` or `docker`), install
+the same protection. `mctf infra plan --dry-run` writes
+`.mctf/infra/cloud-init.yml` without calling Terraform. Copy the two files
+listed under its `write_files` to the same paths on the server, then run
+`systemctl daemon-reload && systemctl enable --now mctf-host-isolation`.
+In any case, bind admin services
+(CTFd admin, databases, monitoring) to `127.0.0.1` or a private interface
+rather than `0.0.0.0`.
 
 ## Rendered layout and state
 
