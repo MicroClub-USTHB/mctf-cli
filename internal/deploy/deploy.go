@@ -27,6 +27,9 @@ type Unit struct {
 	ComposeFile string            // absolute path to docker-compose.yml
 	Env         map[string]string // env passed to docker compose (PORT_<n>, etc.)
 	ImageTag    string            // sha tag used for image interpolation
+	// Resources are the manifest's deploy.resources, applied by
+	// TranslateCompose as compose cpus / mem_limit / pids_limit.
+	Resources *challenge.Resources
 }
 
 // Options narrow or alter the plan.
@@ -76,6 +79,9 @@ func Plan(cfg *config.Config, eventRoot string, challs []*challenge.Challenge, o
 			ComposeFile: filepath.Join(cwd, "docker-compose.yml"),
 			Env:         envForUnit(c),
 			ImageTag:    opts.ImageTag,
+		}
+		if c.Manifest.Deploy != nil {
+			u.Resources = c.Manifest.Deploy.Resources
 		}
 		out = append(out, u)
 	}

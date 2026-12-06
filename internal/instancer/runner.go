@@ -10,6 +10,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 )
 
 // Runner brings up, tears down, and inspects compose projects for one
@@ -137,28 +141,103 @@ func (d *DockerRunner) RemoveNetwork(ctx context.Context, id string) error {
 // createNetworkOverride creates a temporary Compose file that connects
 // the project's default network to the instance's dedicated network.
 func (d *DockerRunner) createNetworkOverride(id string) (string, error) {
-	networkName := NetworkName(id)
+	return writeOverride(networkOverride(id))
+}
 
-	content := fmt.Sprintf(`networks:
+// createUpOverride is createNetworkOverride plus the manifest's
+// deploy.resources applied as cpus / mem_limit / pids_limit to every
+// service the challenge builds itself, so a team cannot exhaust the
+// host. Limits already set in docker-compose.yml are left alone.
+func (d *DockerRunner) createUpOverride(s SpawnSpec) (string, error) {
+	limits, err := ServiceLimits(s.ComposeFile, s.Resources)
+	if err != nil {
+		return "", err
+	}
+	return writeOverride(networkOverride(s.ID) + limits)
+}
+
+func networkOverride(id string) string {
+	return fmt.Sprintf(`networks:
   default:
     external: true
     name: %s
-`, networkName)
+`, NetworkName(id))
+}
 
+// ServiceLimits renders a compose "services:" block carrying the limits
+// from r that composeFile's built services don't set yet. It returns ""
+// when there is nothing to add.
+func ServiceLimits(composeFile string, r *challenge.Resources) (string, error) {
+	limits := r.ComposeLimits()
+	if len(limits) == 0 {
+		return "", nil
+	}
+	raw, err := os.ReadFile(composeFile)
+	if err != nil {
+		return "", fmt.Errorf("read compose file: %w", err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return "", fmt.Errorf("parse compose file: %w", err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return "", fmt.Errorf("invalid compose file %s: root must be a mapping", composeFile)
+	}
+	var services *yaml.Node
+	root := doc.Content[0]
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "services" {
+			services = root.Content[i+1]
+		}
+	}
+	if services == nil || services.Kind != yaml.MappingNode {
+		return "", nil
+	}
+
+	out := &yaml.Node{Kind: yaml.MappingNode}
+	for i := 0; i+1 < len(services.Content); i += 2 {
+		svc := services.Content[i+1]
+		if !challenge.IsBuiltService(svc) {
+			continue
+		}
+		missing := challenge.MissingComposeLimits(svc, limits)
+		if len(missing) == 0 {
+			continue
+		}
+		entry := &yaml.Node{Kind: yaml.MappingNode}
+		challenge.AppendComposeLimits(entry, missing)
+		out.Content = append(out.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: services.Content[i].Value}, entry)
+	}
+	if len(out.Content) == 0 {
+		return "", nil
+	}
+	body, err := yaml.Marshal(&yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "services"}, out,
+	}})
+	if err != nil {
+		return "", fmt.Errorf("render service limits: %w", err)
+	}
+	return string(body), nil
+}
+
+// writeOverride writes content to a temporary compose override file and
+// returns its path.
+func writeOverride(content string) (string, error) {
 	file, err := os.CreateTemp("", "mctf-inst-*.yml")
 	if err != nil {
-		return "", fmt.Errorf("create network override: %w", err)
+		return "", fmt.Errorf("create compose override: %w", err)
 	}
 
 	if _, err := file.WriteString(content); err != nil {
 		_ = file.Close()
 		_ = os.Remove(file.Name())
-		return "", fmt.Errorf("write network override: %w", err)
+		return "", fmt.Errorf("write compose override: %w", err)
 	}
 
 	if err := file.Close(); err != nil {
 		_ = os.Remove(file.Name())
-		return "", fmt.Errorf("close network override: %w", err)
+		return "", fmt.Errorf("close compose override: %w", err)
 	}
 
 	return file.Name(), nil
@@ -173,8 +252,9 @@ func (d *DockerRunner) Up(ctx context.Context, s SpawnSpec) ([]string, error) {
 		return nil, err
 	}
 
-	// Generate a temporary Compose override that uses this network.
-	overrideFile, err := d.createNetworkOverride(s.ID)
+	// Generate a temporary Compose override that uses this network and
+	// applies the challenge's resource limits.
+	overrideFile, err := d.createUpOverride(s)
 	if err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

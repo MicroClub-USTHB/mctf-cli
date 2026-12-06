@@ -170,17 +170,20 @@ var deployCmd = &cobra.Command{
 		}
 		printPlan("up", plan)
 
-		// Translate compose for registry-pinned deploys; simple mode
-		// uses the original docker-compose.yml unchanged.
+		// Translate every compose file: inject the manifest's resource
+		// limits and, for registry-pinned deploys, the pinned images.
+		// Simple mode keeps the build sections.
+		registryURL := ""
 		if hasRegistry {
-			for i, u := range plan {
-				if !flagDeployDryRun {
-					if err := deploy.TranslateCompose(u, cfg.Registry.URL); err != nil {
-						return fmt.Errorf("translate %s: %w", u.Challenge, err)
-					}
+			registryURL = cfg.Registry.URL
+		}
+		for i, u := range plan {
+			if !flagDeployDryRun {
+				if err := deploy.TranslateCompose(u, registryURL); err != nil {
+					return fmt.Errorf("translate %s: %w", u.Challenge, err)
 				}
-				plan[i].ComposeFile = filepath.Join(u.Cwd, "docker-compose.mctf.yml")
 			}
+			plan[i].ComposeFile = filepath.Join(u.Cwd, "docker-compose.mctf.yml")
 		}
 
 		ctx := cmd.Context()

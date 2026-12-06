@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 )
 
 func TestFakeRunner_RecordsCalls(t *testing.T) {
@@ -296,5 +298,60 @@ func TestDockerRunnerUp_IdempotentWhenNetworkAlreadyExists(t *testing.T) {
 	}
 	if !reflect.DeepEqual(containers, []string{"container-123"}) {
 		t.Fatalf("Up() containers = %v, want [container-123]", containers)
+	}
+}
+
+func TestServiceLimits(t *testing.T) {
+	dir := t.TempDir()
+	compose := filepath.Join(dir, "docker-compose.yml")
+	body := `services:
+  app:
+    build: .
+    cpus: 1
+  db:
+    image: redis:7
+`
+	if err := os.WriteFile(compose, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ServiceLimits(compose, &challenge.Resources{CPU: "0.25", Memory: "64M", PIDs: 32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `services:
+    app:
+        mem_limit: 64M
+        pids_limit: 32
+`
+	if got != want {
+		t.Errorf("ServiceLimits:\n%s\nwant:\n%s", got, want)
+	}
+
+	if got, err := ServiceLimits(compose, nil); err != nil || got != "" {
+		t.Errorf("nil resources: got %q, %v; want empty", got, err)
+	}
+}
+
+func TestCreateUpOverride_IncludesLimits(t *testing.T) {
+	dir := t.TempDir()
+	compose := filepath.Join(dir, "docker-compose.yml")
+	if err := os.WriteFile(compose, []byte("services:\n  app:\n    build: .\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := SpawnSpec{ID: "mctf-inst-x-t1-abcd", ComposeFile: compose, Resources: &challenge.Resources{Memory: "64M"}}
+	path, err := NewQuietDockerRunner().createUpOverride(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path) })
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"name: " + NetworkName(s.ID), "mem_limit: 64M"} {
+		if !strings.Contains(string(content), want) {
+			t.Errorf("override missing %q:\n%s", want, content)
+		}
 	}
 }

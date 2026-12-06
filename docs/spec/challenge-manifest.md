@@ -78,6 +78,22 @@ deploy:                                # REQUIRED IF need_deploy: true
 | `deploy.resources.{cpu, memory}` | — | recommended | **required** |
 | `solution/writeup.md` | ✓ | ✓ | ✓ |
 
+### How `deploy.resources` is enforced
+
+| Field | docker / ssh deploy and instancer (compose) | kubernetes |
+|---|---|---|
+| `cpu` | `cpus` | `resources.limits.cpu` |
+| `memory` | `mem_limit` | `resources.limits.memory` |
+| `pids` | `pids_limit` | — |
+| `disk` | not enforced | not enforced |
+
+In compose modes the limits are added to every service the challenge builds
+itself (services with a `build:` section). Third-party services such as a
+database keep their own settings. A limit already written in
+`docker-compose.yml` wins over the manifest. `mctf deploy` writes the result to
+`challenge/docker-compose.mctf.yml`; the instancer applies it through its
+per-spawn override file.
+
 ## Examples
 
 ### Static crypto challenge
