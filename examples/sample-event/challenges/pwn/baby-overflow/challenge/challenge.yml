@@ -27,6 +27,10 @@ deploy:
     cpu: "0.25"
     memory: "64M"
     pids: 32
+  security_opts:
+    # redpwn/jail sandboxes every connection with nsjail, which needs a
+    # privileged container (SEC002).
+    allow_privileged: true
   healthcheck:
     type: tcp
     interval: "10s"

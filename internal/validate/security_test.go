@@ -132,6 +132,38 @@ CMD ["/app"]
 	}
 }
 
+func TestSEC003_JailRuntimeImageExempt(t *testing.T) {
+	for _, from := range []string{
+		"FROM redpwn/jail",
+		"FROM ghcr.io/redpwn/jail:0.3.1",
+		"FROM --platform=linux/amd64 pwn.red/jail:0.4.1",
+		"from docker.io/redpwn/jail@sha256:abcd",
+	} {
+		root := t.TempDir()
+		df := "FROM ubuntu:22.04 AS build\nRUN make\n\n" + from + "\nCOPY --from=build /src/chal /srv/app/run\n"
+		c := makeChallenge(t, root, "pwn", "jailed", df, `services:
+  app: { image: x }
+`)
+		r := &Report{}
+		SecurityChecks(r, nil, c, root)
+		if hasRule(r, "SEC003", SeverityWarn) {
+			t.Errorf("%q: SEC003 should not warn for a jail runtime image: %s", from, r.String())
+		}
+	}
+
+	// A jail image only in the builder stage does not exempt the runtime.
+	root := t.TempDir()
+	df := "FROM redpwn/jail AS j\n\nFROM alpine:3.20\nCMD [\"/app\"]\n"
+	c := makeChallenge(t, root, "pwn", "notjailed", df, `services:
+  app: { image: x }
+`)
+	r := &Report{}
+	SecurityChecks(r, nil, c, root)
+	if !hasRule(r, "SEC003", SeverityWarn) {
+		t.Errorf("SEC003 should still warn when only a non-final stage is a jail image: %s", r.String())
+	}
+}
+
 func TestSEC003_OnlyForPwnAndJailbreak(t *testing.T) {
 	root := t.TempDir()
 	c := makeChallenge(t, root, "web", "no-user", "FROM scratch\n", `services:

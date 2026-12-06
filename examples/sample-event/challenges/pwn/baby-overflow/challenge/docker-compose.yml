@@ -5,6 +5,12 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    # The binary and the exploit's offsets are x86-64: build and run it as
+    # amd64 even on arm64 hosts.
+    platform: linux/amd64
+    # redpwn/jail needs it to build its per-connection nsjail sandbox;
+    # allowlisted by deploy.security_opts.allow_privileged.
+    privileged: true
     ports:
       # Instanced TCP — host port assigned by the MCTF instancer at spawn time.
       - "${PORT_5000:-5000}:5000"

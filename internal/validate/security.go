@@ -236,7 +236,7 @@ func checkNonRootForPwn(r *Report, cfg *config.Config, c *challenge.Challenge, m
 	if err != nil {
 		return
 	}
-	if userAfterLastFrom(data) {
+	if userAfterLastFrom(data) || runsInJail(data) {
 		return
 	}
 	msg := fmt.Sprintf("%s Dockerfile has no USER directive after the last FROM — process will run as root inside the container", cat)
@@ -245,6 +245,49 @@ func checkNonRootForPwn(r *Report, cfg *config.Config, c *challenge.Challenge, m
 	} else {
 		r.Warnf("SEC003", manifestPath, "%s", msg)
 	}
+}
+
+// jailImages are runtime base images that must start as root and run
+// every connection inside an nsjail sandbox as an unprivileged user. A
+// USER directive breaks them, so SEC003 does not apply.
+var jailImages = map[string]bool{
+	"redpwn/jail":           true,
+	"docker.io/redpwn/jail": true,
+	"ghcr.io/redpwn/jail":   true,
+	"pwn.red/jail":          true,
+}
+
+// runsInJail reports whether the last FROM (the runtime stage) uses one
+// of jailImages, ignoring flags such as --platform and the tag/digest.
+func runsInJail(dockerfile []byte) bool {
+	froms := reFromLine.FindAllIndex(dockerfile, -1)
+	if len(froms) == 0 {
+		return false
+	}
+	// The match can start on a preceding blank line (\s spans newlines).
+	line := strings.TrimLeft(string(dockerfile[froms[len(froms)-1][0]:]), " \t\r\n")
+	if i := strings.IndexByte(line, '\n'); i >= 0 {
+		line = line[:i]
+	}
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return false
+	}
+	fields = fields[1:] // drop FROM
+	for len(fields) > 0 && strings.HasPrefix(fields[0], "--") {
+		fields = fields[1:]
+	}
+	if len(fields) == 0 {
+		return false
+	}
+	image := strings.ToLower(fields[0])
+	if i := strings.IndexByte(image, '@'); i >= 0 {
+		image = image[:i]
+	}
+	if i := strings.LastIndexByte(image, ':'); i > strings.LastIndexByte(image, '/') {
+		image = image[:i]
+	}
+	return jailImages[image]
 }
 
 func userAfterLastFrom(dockerfile []byte) bool {
