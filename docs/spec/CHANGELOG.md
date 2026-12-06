@@ -63,7 +63,7 @@ All features below are merged into `develop` and pass CI. Not yet released to `m
 
 - `fix(instancer)`: the instance store is locked across processes (`flock`) and reloaded before each write, so concurrent spawns no longer lose instances or resurrect deleted ones (#79).
 - `fix(infra)`: the firewall opens the instancer host-port range (`30000-32999`) when the event has instanced challenges (#77).
-- `fix(instance)`: `mctf instance spawn` works with a relative event directory.
+- `fix(instance)`: `mctf instance spawn` works with a relative event directory, and `--host-port-range` accepts a single port (`31337-31337`) and rejects ports outside 1-65535.
 - `fix(cmd)`: commands receive a context cancelled on SIGINT/SIGTERM.
 - `fix(build)`: OCI image references are lowercased; uppercase slugs are rejected.
 - `fix(validate)`: `SEC003` exempts jail runtime images (`redpwn/jail`), which start as root and drop privileges per connection.
@@ -81,7 +81,7 @@ All features below are merged into `develop` and pass CI. Not yet released to `m
 ### Tests & CI
 
 - `test(e2e)`: `TestE2E_InstancedJail` spawns `pwn/baby-overflow` through the local instancer on linux/amd64, checks its memory limit and talks to the jail over TCP.
-- `ci`: golangci-lint v2.15.0 built with the runner's Go (Go 1.27 support); new `govulncheck` and goreleaser `check` + `--snapshot` jobs on every PR; the release workflow re-runs vet, tests and govulncheck before publishing.
+- `ci`: golangci-lint v2.15.0 built with the runner's Go (Go 1.27 support); new `govulncheck` and goreleaser `check` + `--snapshot` jobs on every PR; the release workflow re-runs vet, tests and govulncheck before publishing. goreleaser config migrated off deprecated properties (`dockers` → `dockers_v2` built with buildx, cask `hooks.post.install` → `install_steps`).
 
 - `test(e2e)`: Added dedicated end-to-end integration test suite (`e2e/`) exercising the full lifecycle: validate → generate → build → scan → deploy → solve → down against a live Docker daemon.
 - `ci`: Atomic coverage profiling with step summaries, artifact uploads, Codecov integration, and a dedicated `e2e` pipeline job.

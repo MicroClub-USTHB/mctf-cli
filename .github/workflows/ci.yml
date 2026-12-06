@@ -116,17 +116,20 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - uses: docker/setup-buildx-action@v3
+
       - uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"
           args: check
 
-      # Builds every archive, package and the docker image without
-      # publishing, so a broken release config fails here, not on the tag.
+      # A snapshot builds every archive, package and the docker image and
+      # publishes nothing, so a broken release config fails here, not on
+      # the tag. (--skip=publish would not build the dockers_v2 image.)
       - uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"
-          args: release --snapshot --clean --skip=publish
+          args: release --snapshot --clean
 
   schemas:
     name: schemas (python sanity check)

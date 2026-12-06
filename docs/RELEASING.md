@@ -78,5 +78,5 @@ scoop install mctf
 
 ```bash
 goreleaser check                              # validate .goreleaser.yaml
-goreleaser release --snapshot --clean --skip=publish   # full local build, no publish
+goreleaser release --snapshot --clean        # full local build incl. the docker image (needs buildx), no publish
 ```
