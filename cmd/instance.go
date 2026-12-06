@@ -769,8 +769,8 @@ func parsePortRange(s string) (int, int, error) {
 	if _, err := fmt.Sscanf(parts[1], "%d", &hi); err != nil {
 		return 0, 0, err
 	}
-	if lo >= hi {
-		return 0, 0, fmt.Errorf("port range invalid: %d-%d", lo, hi)
+	if lo < 1 || hi > 65535 || lo > hi {
+		return 0, 0, fmt.Errorf("port range invalid: %d-%d (want 1 <= lo <= hi <= 65535)", lo, hi)
 	}
 	return lo, hi, nil
 }
