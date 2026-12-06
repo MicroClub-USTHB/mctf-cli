@@ -95,7 +95,7 @@ var buildCmd = &cobra.Command{
 			runner = build.NewDockerRunner()
 		}
 
-		ctx := context.Background()
+		ctx := cmd.Context()
 
 		// Lifecycle plugins (best-effort; a no-op without a `plugins:` block).
 		pm := plugin.Load(ctx, cfg.Plugins, plugin.Options{HostVersion: version, Dir: flagDir})

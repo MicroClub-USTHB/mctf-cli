@@ -65,10 +65,7 @@ func (r *KubeRunner) ensureNamespace(ctx context.Context, ns string) error {
 	r.mu.Unlock()
 
 	// Check if namespace already exists
-	checkCmd := exec.CommandContext(ctx, "kubectl", "get", "namespace", ns)
-	if r.Kubeconfig != "" {
-		checkCmd.Args = append([]string{"--kubeconfig", r.Kubeconfig}, checkCmd.Args...)
-	}
+	checkCmd := checkNamespaceCommand(ctx, r.Kubeconfig, ns)
 	if err := checkCmd.Run(); err == nil {
 		r.mu.Lock()
 		r.ensuredNamespaces[ns] = true
@@ -87,6 +84,23 @@ func (r *KubeRunner) ensureNamespace(ctx context.Context, ns string) error {
 	return nil
 }
 
+// kubectlArgs prepends --kubeconfig if set, keeping the returned args slice
+// ready to pass as args... to exec.CommandContext(ctx, "kubectl", args...).
+func kubectlArgs(kubeconfig string, args ...string) []string {
+	if kubeconfig == "" {
+		return args
+	}
+	res := make([]string, 0, len(args)+2)
+	res = append(res, "--kubeconfig", kubeconfig)
+	res = append(res, args...)
+	return res
+}
+
+func checkNamespaceCommand(ctx context.Context, kubeconfig, ns string) *exec.Cmd {
+	args := kubectlArgs(kubeconfig, "get", "namespace", ns)
+	return exec.CommandContext(ctx, "kubectl", args...)
+}
+
 // Down deletes all resources for the unit by exact name.
 func (r *KubeRunner) Down(ctx context.Context, u KubeUnit) error {
 	return r.kubectl(ctx, nil,
@@ -98,10 +112,7 @@ func (r *KubeRunner) Down(ctx context.Context, u KubeUnit) error {
 }
 
 func (r *KubeRunner) kubectl(ctx context.Context, stdin []byte, args ...string) error {
-	if r.Kubeconfig != "" {
-		args = append([]string{"--kubeconfig", r.Kubeconfig}, args...)
-	}
-	cmd := exec.CommandContext(ctx, "kubectl", args...)
+	cmd := exec.CommandContext(ctx, "kubectl", kubectlArgs(r.Kubeconfig, args...)...)
 	cmd.Stdout = r.Stdout
 	cmd.Stderr = r.Stderr
 	if stdin != nil {

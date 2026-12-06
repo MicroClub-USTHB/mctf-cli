@@ -173,10 +173,13 @@ var instanceDestroyCmd = &cobra.Command{
 		// Reconstruct the compose file path from the store record. The
 		// challenge dir is derivable from the slug; we re-discover so
 		// we get the absolute path.
-		composeFile, _ := composeFileForSlug(inst.ChallengeSlug)
+		composeFile, err := composeFileForSlug(inst.ChallengeSlug)
+		if err != nil {
+			return fmt.Errorf("resolve compose file for instance %s: %w", inst.ID, err)
+		}
 		spec := instancer.SpawnSpec{ID: inst.ID, ComposeFile: composeFile}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 		defer cancel()
 		runner := instancer.NewDockerRunner()
 		if err := runner.Down(ctx, spec, flagInstDestroyVolumes); err != nil {
@@ -474,12 +477,15 @@ var instanceReapCmd = &cobra.Command{
 			fmt.Println("no expired instances")
 			return nil
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
 		defer cancel()
 		runner := instancer.NewDockerRunner()
 		var failed int
 		for _, inst := range expired {
-			composeFile, _ := composeFileForSlug(inst.ChallengeSlug)
+			composeFile, err := composeFileForSlug(inst.ChallengeSlug)
+			if err != nil {
+				return fmt.Errorf("resolve compose file for instance %s: %w", inst.ID, err)
+			}
 			spec := instancer.SpawnSpec{ID: inst.ID, ComposeFile: composeFile}
 			if err := runner.Down(ctx, spec, false); err != nil {
 				fmt.Fprintf(os.Stderr, "warning: %s: %v\n", inst.ID, err)
@@ -711,11 +717,15 @@ func remotePortsString(ports map[string]int) string {
 }
 
 func loadInstanced(category, slug string) (*config.Config, *challenge.Challenge, error) {
-	cfg, err := config.Load(flagDir)
+	abs, err := filepath.Abs(flagDir)
+	if err != nil {
+		abs = flagDir
+	}
+	cfg, err := config.Load(abs)
 	if err != nil {
 		return nil, nil, err
 	}
-	challs, _, err := challenge.Discover(flagDir, cfg.ChallengesDir)
+	challs, _, err := challenge.Discover(abs, cfg.ChallengesDir)
 	if err != nil {
 		return nil, nil, err
 	}

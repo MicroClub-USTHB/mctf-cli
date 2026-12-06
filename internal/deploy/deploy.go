@@ -21,6 +21,7 @@ type Unit struct {
 	Challenge   string // <category>/<slug>
 	Category    string
 	Slug        string
+	EventSlug   string
 	ProjectName string            // mctf-<event>-<cat>-<slug>
 	Cwd         string            // working dir for `docker compose` (the challenge/ folder)
 	ComposeFile string            // absolute path to docker-compose.yml
@@ -69,6 +70,7 @@ func Plan(cfg *config.Config, eventRoot string, challs []*challenge.Challenge, o
 			Challenge:   c.CategoryDir + "/" + c.Slug,
 			Category:    c.CategoryDir,
 			Slug:        c.Slug,
+			EventSlug:   cfg.Event.Slug,
 			ProjectName: ProjectName(cfg, c),
 			Cwd:         cwd,
 			ComposeFile: filepath.Join(cwd, "docker-compose.yml"),
@@ -87,7 +89,7 @@ func Plan(cfg *config.Config, eventRoot string, challs []*challenge.Challenge, o
 // is the visible identity for `docker compose ls`, so making it stable
 // and self-describing matters.
 func ProjectName(cfg *config.Config, c *challenge.Challenge) string {
-	return fmt.Sprintf("mctf-%s-%s-%s", cfg.Event.Slug, c.CategoryDir, c.Slug)
+	return strings.ToLower(fmt.Sprintf("mctf-%s-%s-%s", cfg.Event.Slug, c.CategoryDir, c.Slug))
 }
 
 // envForUnit derives the env vars the compose run needs. For service

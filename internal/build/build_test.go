@@ -250,3 +250,70 @@ func TestApply_BuildsAllBeforePush(t *testing.T) {
 		t.Errorf("expected 0 pushes when a subsequent build fails, got %v", r.pushes)
 	}
 }
+
+func TestImageRef(t *testing.T) {
+	cases := []struct {
+		name      string
+		registry  string
+		eventSlug string
+		category  string
+		slug      string
+		tag       string
+		want      string
+	}{
+		{
+			name:      "lowercase slugs",
+			registry:  "ghcr.io/microclub",
+			eventSlug: "mctf-6",
+			category:  "web",
+			slug:      "ping-pong",
+			tag:       "dev",
+			want:      "ghcr.io/microclub/mctf-6-web-ping-pong:dev",
+		},
+		{
+			name:      "uppercase slug Tji_karta",
+			registry:  "ghcr.io/microclub",
+			eventSlug: "mctf-5-0",
+			category:  "crypto",
+			slug:      "Tji_karta",
+			tag:       "sha123",
+			want:      "ghcr.io/microclub/mctf-5-0-crypto-tji_karta:sha123",
+		},
+		{
+			name:      "uppercase slug Memory-Safe",
+			registry:  "ghcr.io/microclub",
+			eventSlug: "MCTF-5-0",
+			category:  "Pwn",
+			slug:      "Memory-Safe",
+			tag:       "latest",
+			want:      "ghcr.io/microclub/mctf-5-0-pwn-memory-safe:latest",
+		},
+		{
+			name:      "empty tag defaults to latest",
+			registry:  "registry.example.com",
+			eventSlug: "evt",
+			category:  "misc",
+			slug:      "box",
+			tag:       "",
+			want:      "registry.example.com/evt-misc-box:latest",
+		},
+		{
+			name:      "empty registry",
+			registry:  "",
+			eventSlug: "evt",
+			category:  "misc",
+			slug:      "box",
+			tag:       "v1",
+			want:      "evt-misc-box:v1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ImageRef(tc.registry, tc.eventSlug, tc.category, tc.slug, tc.tag)
+			if got != tc.want {
+				t.Errorf("ImageRef() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

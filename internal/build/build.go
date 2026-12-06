@@ -50,6 +50,25 @@ type Options struct {
 	Push bool
 }
 
+// ImageRef builds a canonical lowercase OCI image reference: [registry/]event-category-slug[:tag].
+// Tag defaults to "latest" if empty.
+func ImageRef(registry, eventSlug, category, slug, tag string) string {
+	if tag == "" {
+		tag = "latest"
+	}
+	var repo string
+	if category == "" && slug == "" {
+		repo = strings.ToLower(eventSlug)
+	} else {
+		repo = strings.ToLower(fmt.Sprintf("%s-%s-%s", eventSlug, category, slug))
+	}
+	reg := strings.TrimRight(strings.ToLower(registry), "/")
+	if reg == "" {
+		return fmt.Sprintf("%s:%s", repo, tag)
+	}
+	return fmt.Sprintf("%s/%s:%s", reg, repo, tag)
+}
+
 // Plan walks challs and produces an ImageSpec for each deployable one
 // after applying filters. The result is sorted by Challenge for stable
 // output.
@@ -83,7 +102,8 @@ func Plan(cfg *config.Config, eventRoot string, challs []*challenge.Challenge, o
 		if !c.HasDockerfile() {
 			return nil, fmt.Errorf("%s/%s: need_deploy=true but challenge/Dockerfile is missing", c.CategoryDir, c.Slug)
 		}
-		base := fmt.Sprintf("%s/%s-%s-%s", registry, cfg.Event.Slug, c.CategoryDir, c.Slug)
+		tagSha := ImageRef(registry, cfg.Event.Slug, c.CategoryDir, c.Slug, sha)
+		tagLatest := ImageRef(registry, cfg.Event.Slug, c.CategoryDir, c.Slug, "latest")
 		ctxPath, _ := filepath.Abs(c.ChallengeDir)
 		flagVals := make([]string, 0, len(c.Manifest.Challenge.Flags))
 		for _, f := range c.Manifest.Challenge.Flags {
@@ -97,7 +117,7 @@ func Plan(cfg *config.Config, eventRoot string, challs []*challenge.Challenge, o
 			Slug:       c.Slug,
 			Context:    ctxPath,
 			Dockerfile: filepath.Join(ctxPath, "Dockerfile"),
-			Tags:       []string{base + ":" + sha, base + ":latest"},
+			Tags:       []string{tagSha, tagLatest},
 			Labels: map[string]string{
 				"mctf.event":     cfg.Event.Slug,
 				"mctf.category":  c.CategoryDir,

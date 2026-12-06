@@ -15,12 +15,16 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          go-version: "1.27"
           cache: true
 
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.12.2
+          version: v2.15.0
+          # Build golangci-lint with the runner's Go toolchain: the prebuilt
+          # binary is compiled with an older Go and refuses to lint a module
+          # whose go directive is newer (go.mod requires 1.27.4).
+          install-mode: goinstall
 
   go:
     name: go (build / test / validate / generate --check)
@@ -30,8 +34,11 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          go-version: "1.27"
           cache: true
+
+      - name: verify go modules are tidy
+        run: go mod tidy && git diff --exit-code go.mod go.sum
 
       - run: go vet ./...
       - name: test with race detector and coverage
@@ -76,7 +83,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
+          go-version: "1.27"
           cache: true
 
       - run: docker version && docker compose version

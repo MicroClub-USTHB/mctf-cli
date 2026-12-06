@@ -190,7 +190,7 @@ func TraefikStatic(cfg *config.Config) []byte {
 }
 
 func projectName(cfg *config.Config, c *challenge.Challenge) string {
-	return fmt.Sprintf("mctf-%s-%s-%s", cfg.Event.Slug, c.CategoryDir, c.Slug)
+	return strings.ToLower(fmt.Sprintf("mctf-%s-%s-%s", cfg.Event.Slug, c.CategoryDir, c.Slug))
 }
 
 // targetContainer resolves the target container name for Traefik routing.

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/MicroClub-USTHB/mctf-cli/internal/build"
 )
 
 // TranslateCompose reads the docker-compose.yml file from the unit's
@@ -76,12 +78,17 @@ func TranslateCompose(u Unit, registryURL string) error {
 				}
 
 				// Inject image: <registryURL>/<event>-<cat>-<slug>:<tag>
-				// ProjectName is mctf-<event>-<cat>-<slug>; strip the mctf- prefix
-				// to match the canonical image pushed by build.Plan.
-				imageName := strings.TrimPrefix(u.ProjectName, "mctf-")
+				// Uses build.ImageRef as the single canonical source of truth.
+				var fullImage string
+				if u.EventSlug != "" && u.Category != "" && u.Slug != "" {
+					fullImage = build.ImageRef(registryURL, u.EventSlug, u.Category, u.Slug, tag)
+				} else {
+					imageName := strings.TrimPrefix(u.ProjectName, "mctf-")
+					fullImage = build.ImageRef(registryURL, imageName, "", "", tag)
+				}
 				imageNode := &yaml.Node{
 					Kind:  yaml.ScalarNode,
-					Value: fmt.Sprintf("%s/%s:%s", registryURL, imageName, tag),
+					Value: fullImage,
 				}
 				imageKey := &yaml.Node{
 					Kind:  yaml.ScalarNode,

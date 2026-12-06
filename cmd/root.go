@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -47,7 +48,12 @@ func init() {
 	rootCmd.PersistentFlags().StringVarP(&flagDir, "dir", "C", ".", "event repo root (where mctf.config.yml lives)")
 }
 
+// ExecuteContext runs the root command with context and returns any error to main.
+func ExecuteContext(ctx context.Context) error {
+	return rootCmd.ExecuteContext(ctx)
+}
+
 // Execute runs the root command and returns any error to main.
 func Execute() error {
-	return rootCmd.Execute()
+	return ExecuteContext(context.Background())
 }

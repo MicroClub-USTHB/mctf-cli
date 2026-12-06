@@ -12,6 +12,8 @@ import (
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
 )
 
+var slugCharsetRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
 // Run runs every cross-cutting check from docs/spec/validation.md against
 // the discovered challenges and the loaded event config.
 //
@@ -94,9 +96,12 @@ func checkOne(r *Report, cfg *config.Config, cats map[string]CategoryInfo, c *ch
 			"wave %d outside event range 1..%d", m.Challenge.Wave, wmax)
 	}
 
-	// S011 — directory name charset (also enforced at filesystem layer; defensive)
-	if !regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString(c.Slug) {
-		r.Errorf("S011", manifestPath, "directory name %q must match [A-Za-z0-9_-]+", c.Slug)
+	// S011 — directory name charset (must be lowercase alphanumeric, dashes, or underscores)
+	if !slugCharsetRe.MatchString(c.CategoryDir) {
+		r.Errorf("S011", manifestPath, "category directory %q must match ^[a-z0-9_-]+$ (lowercase only)", c.CategoryDir)
+	}
+	if !slugCharsetRe.MatchString(c.Slug) {
+		r.Errorf("S011", manifestPath, "challenge slug %q must match ^[a-z0-9_-]+$ (lowercase only)", c.Slug)
 	}
 
 	// W005 — slug-vs-name case mismatch
