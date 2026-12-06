@@ -8,7 +8,7 @@ import (
 	"syscall"
 )
 
-// Main runs the CLI with a context cancelled on SIGINT/SIGTERM and exits
+// Main runs the CLI with a context canceled on SIGINT/SIGTERM and exits
 // non-zero on error. It is the body of both entrypoints: the module root
 // (used by goreleaser and the Makefile) and ./cmd/mctf (so that
 // `go install github.com/MicroClub-USTHB/mctf-cli/cmd/mctf@latest`
