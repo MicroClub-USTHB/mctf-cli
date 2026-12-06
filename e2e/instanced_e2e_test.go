@@ -86,10 +86,12 @@ func TestE2E_InstancedJail(t *testing.T) {
 	}
 
 	// The jail answers: prompt, then echo of a benign name.
-	reply := talk(t, fmt.Sprintf("127.0.0.1:%d", instPort), "e2e")
-	if !strings.Contains(reply, "hi, e2e") {
+	reply, err := talk(fmt.Sprintf("127.0.0.1:%d", instPort), "e2e")
+	if err != nil || !strings.Contains(reply, "hi, e2e") {
 		logs, _ := exec.Command("docker", "logs", cid).CombinedOutput()
-		t.Fatalf("unexpected reply %q from the challenge\ncontainer logs:\n%s", reply, logs)
+		state, _ := exec.Command("docker", "inspect", "-f",
+			"status={{.State.Status}} restarts={{.RestartCount}} privileged={{.HostConfig.Privileged}} pids={{.HostConfig.PidsLimit}}", cid).CombinedOutput()
+		t.Fatalf("challenge did not answer as expected: reply %q, err %v\ncontainer: %s\nlogs:\n%s", reply, err, state, logs)
 	}
 
 	mctf(t, "instance", "destroy", id)
@@ -118,8 +120,7 @@ func useLocalInstancer(t *testing.T, event string) {
 
 // talk waits for the "name? " prompt on addr, sends name and returns
 // what the service answers. It retries while the jail starts up.
-func talk(t *testing.T, addr, name string) string {
-	t.Helper()
+func talk(addr, name string) (string, error) {
 	deadline := time.Now().Add(60 * time.Second)
 	var lastErr error
 	for time.Now().Before(deadline) {
@@ -148,11 +149,10 @@ func talk(t *testing.T, addr, name string) string {
 			return line, nil
 		}()
 		if err == nil {
-			return reply
+			return reply, nil
 		}
 		lastErr = err
 		time.Sleep(2 * time.Second)
 	}
-	t.Fatalf("challenge on %s never answered: %v", addr, lastErr)
-	return ""
+	return "", fmt.Errorf("%s never answered: %w", addr, lastErr)
 }
