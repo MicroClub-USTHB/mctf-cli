@@ -3,6 +3,7 @@ package instancer
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -160,5 +161,73 @@ func TestStore_ConcurrentPutsDontRace(t *testing.T) {
 	wg.Wait()
 	if len(s.List()) != 20 {
 		t.Errorf("want 20 instances after concurrent puts, got %d", len(s.List()))
+	}
+}
+
+func TestStore_SeparateInstances_ConcurrentPuts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cross-process file locking is not implemented on windows")
+	}
+	path := filepath.Join(t.TempDir(), "store.json")
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s, err := NewStore(path)
+			if err != nil {
+				t.Errorf("NewStore: %v", err)
+				return
+			}
+			id := string(rune('a' + i))
+			if err := s.Put(newInstance(id, "t", "x/y", time.Now().Add(time.Hour))); err != nil {
+				t.Errorf("Put: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	finalStore, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(finalStore.List()) != 10 {
+		t.Fatalf("want 10 instances after separate concurrent stores, got %d", len(finalStore.List()))
+	}
+}
+
+// A delete made through one Store must not be undone by a later write
+// through another Store that still has the instance in its cache.
+func TestStore_DeleteNotResurrectedByOtherStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.json")
+	a, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Put(newInstance("x", "t1", "web/a", time.Now().Add(time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewStore(path) // b now caches x too
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Delete("x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Put(newInstance("y", "t2", "web/b", time.Now().Add(time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fresh.Get("x"); ok {
+		t.Fatalf("deleted instance x was resurrected by another store's Put")
+	}
+	if _, ok := fresh.Get("y"); !ok {
+		t.Fatalf("instance y missing after Put")
+	}
+	if _, ok := a.Get("x"); ok {
+		t.Fatalf("store a still reports deleted instance x")
 	}
 }

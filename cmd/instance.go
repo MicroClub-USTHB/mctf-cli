@@ -717,11 +717,15 @@ func remotePortsString(ports map[string]int) string {
 }
 
 func loadInstanced(category, slug string) (*config.Config, *challenge.Challenge, error) {
-	cfg, err := config.Load(flagDir)
+	abs, err := filepath.Abs(flagDir)
+	if err != nil {
+		abs = flagDir
+	}
+	cfg, err := config.Load(abs)
 	if err != nil {
 		return nil, nil, err
 	}
-	challs, _, err := challenge.Discover(flagDir, cfg.ChallengesDir)
+	challs, _, err := challenge.Discover(abs, cfg.ChallengesDir)
 	if err != nil {
 		return nil, nil, err
 	}

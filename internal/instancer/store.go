@@ -78,10 +78,35 @@ func NewStore(path string) (*Store, error) {
 // Path returns the on-disk store path.
 func (s *Store) Path() string { return s.path }
 
+// reloadFromDiskLocked replaces the in-memory cache with the file's
+// current contents, so writes made by other processes (including
+// deletions) are observed. A missing or empty file means an empty
+// store. On a read/parse error the cache is left untouched.
+// Callers must hold s.mu.
+func (s *Store) reloadFromDiskLocked() error {
+	data, err := os.ReadFile(s.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			s.cache = map[string]Instance{}
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", s.path, err)
+	}
+	onDisk := map[string]Instance{}
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, &onDisk); err != nil {
+			return fmt.Errorf("parse %s: %w", s.path, err)
+		}
+	}
+	s.cache = onDisk
+	return nil
+}
+
 // List returns a snapshot of all instances, sorted by ID.
 func (s *Store) List() []Instance {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.reloadFromDiskLocked()
 	out := make([]Instance, 0, len(s.cache))
 	for _, v := range s.cache {
 		out = append(out, v)
@@ -94,6 +119,7 @@ func (s *Store) List() []Instance {
 func (s *Store) Get(id string) (Instance, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.reloadFromDiskLocked()
 	v, ok := s.cache[id]
 	return v, ok
 }
@@ -104,6 +130,7 @@ func (s *Store) Get(id string) (Instance, bool) {
 func (s *Store) ByTeamAndChallenge(team, slug string) (Instance, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.reloadFromDiskLocked()
 	for _, v := range s.cache {
 		if v.TeamID == team && v.ChallengeSlug == slug {
 			return v, true
@@ -119,6 +146,17 @@ func (s *Store) Put(i Instance) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	lock, err := s.lockFile()
+	if err != nil {
+		return err
+	}
+	defer s.unlockFile(lock)
+
+	if err := s.reloadFromDiskLocked(); err != nil {
+		return err
+	}
+
 	s.cache[i.ID] = i
 	return s.persistLocked()
 }
@@ -128,6 +166,16 @@ func (s *Store) Put(i Instance) error {
 func (s *Store) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	lock, err := s.lockFile()
+	if err != nil {
+		return err
+	}
+	defer s.unlockFile(lock)
+
+	if err := s.reloadFromDiskLocked(); err != nil {
+		return err
+	}
 	delete(s.cache, id)
 	return s.persistLocked()
 }
@@ -138,6 +186,7 @@ func (s *Store) Delete(id string) error {
 func (s *Store) Expired(now time.Time) []Instance {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.reloadFromDiskLocked()
 	var out []Instance
 	for _, v := range s.cache {
 		if !v.ExpiresAt.IsZero() && !v.ExpiresAt.After(now) {
@@ -153,6 +202,7 @@ func (s *Store) Expired(now time.Time) []Instance {
 func (s *Store) AllocatedHostPorts() map[int]bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = s.reloadFromDiskLocked()
 	out := map[int]bool{}
 	for _, v := range s.cache {
 		for _, hp := range v.Ports {
@@ -170,12 +220,27 @@ func (s *Store) persistLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o644); err != nil {
-		return fmt.Errorf("write %s: %w", tmp, err)
+	dir := filepath.Dir(s.path)
+	tmpFile, err := os.CreateTemp(dir, filepath.Base(s.path)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp for %s: %w", s.path, err)
 	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		return fmt.Errorf("rename %s -> %s: %w", tmp, s.path, err)
+	tmpName := tmpFile.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("chmod %s: %w", tmpName, err)
+	}
+	if _, err := tmpFile.Write(body); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("write %s: %w", tmpName, err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", tmpName, err)
+	}
+	if err := os.Rename(tmpName, s.path); err != nil {
+		return fmt.Errorf("rename %s -> %s: %w", tmpName, s.path, err)
 	}
 	return nil
 }
