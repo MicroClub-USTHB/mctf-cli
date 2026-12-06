@@ -20,7 +20,7 @@ jobs:
 
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.12.2
+          version: v2.15.0
           # Build golangci-lint with the runner's Go toolchain: the prebuilt
           # binary is compiled with an older Go and refuses to lint a module
           # whose go directive is newer (go.mod requires 1.27.4).
