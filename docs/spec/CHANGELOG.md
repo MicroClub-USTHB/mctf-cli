@@ -67,7 +67,7 @@ All features below are merged into `develop` and pass CI. Not yet released to `m
 - `fix(cmd)`: commands receive a context cancelled on SIGINT/SIGTERM.
 - `fix(build)`: OCI image references are lowercased; uppercase slugs are rejected.
 - `fix(validate)`: `SEC003` exempts jail runtime images (`redpwn/jail`), which start as root and drop privileges per connection.
-- `fix(examples)`: `pwn/baby-overflow` builds again (`ghcr.io/redpwn/jail`, `libc6-dev`, pinned `linux/amd64`, `privileged` allowlisted).
+- `fix(examples)`: `pwn/baby-overflow` builds and runs again (`ghcr.io/redpwn/jail`, `libc6-dev`, pinned `linux/amd64`, `privileged` allowlisted, a root filesystem in `/srv`, flag read at its in-jail path). Jailed challenges need `kernel.apparmor_restrict_unprivileged_userns=0` on Ubuntu 23.10+ hosts; see `docs/spec/infra.md`.
 - `feat`: `go install github.com/MicroClub-USTHB/mctf-cli/cmd/mctf@latest` installs a binary named `mctf`, and `mctf version` reports the module version for such builds.
 
 - `fix(k8s)`: Challenge IDs separator normalized with forward slashes (`category/slug`) on every OS, preventing Windows backslash regressions in manifest generators and labels.
