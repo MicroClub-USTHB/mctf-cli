@@ -26,6 +26,13 @@ type SpawnSpec struct {
 	ExpiresAt     time.Time
 }
 
+// DefaultHostPortStart and DefaultHostPortEnd bound the host ports the
+// instancer allocates per-team instances from when no range is given.
+const (
+	DefaultHostPortStart = 30000
+	DefaultHostPortEnd   = 32999
+)
+
 // SpawnOptions configures a spawn.
 type SpawnOptions struct {
 	// HostPortStart / HostPortEnd bound the per-team port range. The
@@ -77,10 +84,10 @@ func PlanSpawn(cfg *config.Config, c *challenge.Challenge, teamID string, alloca
 	}
 	start, end := opts.HostPortStart, opts.HostPortEnd
 	if start == 0 {
-		start = 30000
+		start = DefaultHostPortStart
 	}
 	if end == 0 {
-		end = 32999
+		end = DefaultHostPortEnd
 	}
 
 	id := MakeInstanceID(c, teamID)

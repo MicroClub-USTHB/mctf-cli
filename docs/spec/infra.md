@@ -72,6 +72,10 @@ For both providers:
   - every active category's challenge port range (core, `categories.extended`,
     and `categories.custom` with a `port_range`), merged into as few rules as
     possible (the core catalog alone collapses to `10000-17999`);
+  - the instancer's host-port range `30000-32999`, when the event has at
+    least one instanced challenge (`deploy.dynamic_instances: true`). A custom
+    `mctf instance spawn --host-port-range` is not detected: add it to
+    `open_ports`;
   - each entry of `open_ports`.
 
   On DigitalOcean, where firewalls block egress unless it is allowed, all
