@@ -81,6 +81,28 @@ func TestSetsAuthAndContentType(t *testing.T) {
 	}
 }
 
+// CTFd redirects token-authenticated API requests that lack a JSON
+// Content-Type to its HTML login page, GETs and DELETEs included.
+func TestBodylessRequestsDeclareJSON(t *testing.T) {
+	f, c, _ := newFake(t)
+	f.handler = func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Content-Type"); got != "application/json" {
+			t.Errorf("%s %s: content-type = %q, want application/json", r.Method, r.URL.Path, got)
+		}
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"success": true, "data": []}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"success": true, "data": {}}`))
+	}
+	if _, err := c.ListChallenges(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteChallenge(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCreateChallenge_PostsJSONBody(t *testing.T) {
 	f, c, _ := newFake(t)
 	f.handler = func(w http.ResponseWriter, r *http.Request) {
@@ -232,15 +254,18 @@ func TestUploadFile_ErrorResponse(t *testing.T) {
 	}
 }
 
-func TestListFiles_FiltersByChallenge(t *testing.T) {
+func TestListFiles_ReadsChallengeEndpoint(t *testing.T) {
 	f, c, _ := newFake(t)
 	f.handler = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/challenges/5/files" {
+			t.Errorf("path = %s, want /api/v1/challenges/5/files", r.URL.Path)
+		}
+		// Real CTFd 3.x shape: no challenge_id on the entries.
 		_, _ = w.Write([]byte(`{
             "success": true,
             "data": [
-                {"id": 1, "type": "challenge", "location": "uploads/a/x.zip", "challenge_id": 5},
-                {"id": 2, "type": "challenge", "location": "uploads/b/y.zip", "challenge_id": 6},
-                {"id": 3, "type": "challenge", "location": "uploads/c/z.zip", "challenge_id": 5}
+                {"id": 1, "type": "challenge", "location": "a/x.zip", "sha1sum": "aa"},
+                {"id": 3, "type": "challenge", "location": "c/z.zip", "sha1sum": "cc"}
             ]
         }`))
 	}
@@ -248,12 +273,12 @@ func TestListFiles_FiltersByChallenge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("want 2 files for challenge 5, got %d", len(got))
+	if len(got) != 2 || got[0].Basename() != "x.zip" || got[1].SHA1 != "cc" {
+		t.Fatalf("decoded wrong: %+v", got)
 	}
 	for _, file := range got {
 		if file.ChallengeID != 5 {
-			t.Errorf("filtered wrong: %+v", file)
+			t.Errorf("ChallengeID not stamped: %+v", file)
 		}
 	}
 }
@@ -347,8 +372,8 @@ func TestConfigure_AllFields(t *testing.T) {
 	want := map[string]string{
 		"/api/v1/configs/ctf_name":        "Test CTF",
 		"/api/v1/configs/ctf_description": "A great CTF",
-		"/api/v1/configs/start":           "2026-10-15T10:00:00Z",
-		"/api/v1/configs/end":             "2026-10-17T18:00:00Z",
+		"/api/v1/configs/start":           "1792058400",
+		"/api/v1/configs/end":             "1792260000",
 	}
 	if len(calls) != len(want) {
 		t.Fatalf("got %d calls, want %d", len(calls), len(want))
@@ -357,6 +382,17 @@ func TestConfigure_AllFields(t *testing.T) {
 		if calls[k] != v {
 			t.Errorf("calls[%q] = %q, want %q", k, calls[k], v)
 		}
+	}
+}
+
+func TestConfigure_RejectsNonRFC3339Time(t *testing.T) {
+	f, c, _ := newFake(t)
+	err := c.Configure(context.Background(), EventConfig{StartAt: "next friday"})
+	if err == nil {
+		t.Fatal("want an error for an unparseable start time")
+	}
+	if len(f.requests) != 0 {
+		t.Errorf("sent %d request(s); a bad time must not reach CTFd", len(f.requests))
 	}
 }
 

@@ -228,20 +228,17 @@ func (c *Client) DeleteHint(ctx context.Context, hintID int) error {
 
 // ListFiles returns files attached to a challenge.
 //
-// CTFd's GET /api/v1/files returns *all* files; we filter
-// client-side by ChallengeID to keep the API surface narrow.
+// It reads GET /api/v1/challenges/{id}/files: the global /api/v1/files
+// listing carries no challenge_id, so it cannot be filtered per challenge.
 func (c *Client) ListFiles(ctx context.Context, challengeID int) ([]File, error) {
 	var env envelope[[]File]
-	if err := c.do(ctx, "GET", "/api/v1/files?type=challenge", nil, &env); err != nil {
+	if err := c.do(ctx, "GET", fmt.Sprintf("/api/v1/challenges/%d/files", challengeID), nil, &env); err != nil {
 		return nil, err
 	}
-	var out []File
-	for _, f := range env.Data {
-		if f.ChallengeID == challengeID {
-			out = append(out, f)
-		}
+	for i := range env.Data {
+		env.Data[i].ChallengeID = challengeID
 	}
-	return out, nil
+	return env.Data, nil
 }
 
 // UploadFile attaches a single file to challengeID. content is read
@@ -347,16 +344,35 @@ func (c *Client) Configure(ctx context.Context, cfg EventConfig) error {
 		}
 	}
 	if cfg.StartAt != "" {
-		if err := c.SetConfig(ctx, "start", cfg.StartAt); err != nil {
+		ts, err := unixSeconds(cfg.StartAt)
+		if err != nil {
+			return fmt.Errorf("set start: %w", err)
+		}
+		if err := c.SetConfig(ctx, "start", ts); err != nil {
 			return fmt.Errorf("set start: %w", err)
 		}
 	}
 	if cfg.EndAt != "" {
-		if err := c.SetConfig(ctx, "end", cfg.EndAt); err != nil {
+		ts, err := unixSeconds(cfg.EndAt)
+		if err != nil {
+			return fmt.Errorf("set end: %w", err)
+		}
+		if err := c.SetConfig(ctx, "end", ts); err != nil {
 			return fmt.Errorf("set end: %w", err)
 		}
 	}
 	return nil
+}
+
+// unixSeconds converts an RFC 3339 time to the Unix-seconds string CTFd
+// stores in its start/end configs. CTFd calls int() on those values on
+// every request, so anything else makes its whole API answer 500.
+func unixSeconds(rfc3339 string) (string, error) {
+	t, err := time.Parse(time.RFC3339, rfc3339)
+	if err != nil {
+		return "", fmt.Errorf("%q is not an RFC 3339 time: %w", rfc3339, err)
+	}
+	return strconv.FormatInt(t.Unix(), 10), nil
 }
 
 // GetConfig fetches a single config key.
@@ -398,9 +414,10 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Token "+c.Token)
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
+	// CTFd only accepts token auth on requests that declare a JSON body:
+	// without this header even a GET is treated as a browser request and
+	// redirected (302) to the HTML login page.
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.HTTP.Do(req)

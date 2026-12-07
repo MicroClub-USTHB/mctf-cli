@@ -321,6 +321,24 @@ func TestDiffFiles_ReuploadsOnContentChange(t *testing.T) {
 	}
 }
 
+func TestDiffFiles_DropsDuplicateRemoteCopies(t *testing.T) {
+	have := []File{
+		{ID: 1, Location: "a/out.txt", SHA1: "old"},
+		{ID: 2, Location: "b/out.txt", SHA1: "new"},
+	}
+	want := []FileDelta{{Op: "add", WantedName: "out.txt", WantedSHA1: "new"}}
+	got := diffFiles(have, want)
+	deletes := 0
+	for _, d := range got {
+		if d.Op == "delete" {
+			deletes++
+		}
+	}
+	if deletes == 0 {
+		t.Fatalf("duplicate remote out.txt left in place: %+v", got)
+	}
+}
+
 func TestDiffFiles_SkipsWhenContentSame(t *testing.T) {
 	have := []File{{ID: 7, Location: "uploads/abc/handout.zip", SHA1: "samehash", ChallengeID: 5}}
 	want := []FileDelta{{Op: "add", WantedName: "handout.zip", WantedSHA1: "samehash"}}
@@ -402,6 +420,52 @@ func TestApply_UploadsAssets(t *testing.T) {
 	}
 	if st.files[cid][0].Basename() != "transcript.txt" {
 		t.Errorf("uploaded basename = %q", st.files[cid][0].Basename())
+	}
+}
+
+// A changed asset must replace the copy on CTFd, not sit beside it, and
+// an unchanged one must not be re-uploaded on the next sync.
+func TestApply_ReplacesChangedAsset(t *testing.T) {
+	srv := newSyncFake(t, syncFakeState{})
+	defer srv.close()
+	c := New(srv.URL, "tok")
+
+	assets := filepath.Join(t.TempDir(), "crypto", "rsa-baby", "assets")
+	if err := os.MkdirAll(assets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(assets, "out.txt"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ch := sampleStatic()
+	ch.AssetsDir = assets
+	sync := func() {
+		t.Helper()
+		plan, err := Diff(context.Background(), c, sampleConfig(), []*challenge.Challenge{ch}, PlanOptions{AllowUpdate: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Apply(context.Background(), c, plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("v1")
+	sync()
+	write("v2")
+	sync()
+	sync() // unchanged: must be a no-op for files
+
+	st := srv.snapshot()
+	files := st.files[st.existing[0].ID]
+	if len(files) != 1 {
+		t.Fatalf("want exactly 1 file on CTFd, got %d: %+v", len(files), files)
+	}
+	if want := fmt.Sprintf("%x", sha1.Sum([]byte("v2"))); files[0].SHA1 != want {
+		t.Errorf("CTFd holds the stale file (sha1 %s), want the v2 content", files[0].SHA1)
 	}
 }
 
@@ -515,13 +579,15 @@ func newSyncFake(t *testing.T, initial syncFakeState) *syncFake {
 			in.ID = int(atomic.AddInt32(&state.nextID, 1))
 			state.hints[in.ChallengeID] = append(state.hints[in.ChallengeID], in)
 			writeEnvelope(w, in)
-		case method == "GET" && path == "/api/v1/files":
-			// CTFd returns all files; the client filters by challenge.
-			var all []File
-			for _, fs := range state.files {
-				all = append(all, fs...)
+		case method == "GET" && strings.HasPrefix(path, "/api/v1/challenges/") && strings.HasSuffix(path, "/files"):
+			// Like real CTFd, entries carry no challenge_id.
+			id := pathID(strings.TrimSuffix(path, "/files"))
+			out := make([]File, 0, len(state.files[id]))
+			for _, f := range state.files[id] {
+				f.ChallengeID = 0
+				out = append(out, f)
 			}
-			writeEnvelope(w, all)
+			writeEnvelope(w, out)
 		case method == "POST" && path == "/api/v1/files":
 			// Multipart upload. Parse form and stash one File per request.
 			r2 := r
@@ -539,14 +605,34 @@ func newSyncFake(t *testing.T, initial syncFakeState) *syncFake {
 				_, _ = w.Write([]byte(`{"success": false, "errors": "no file"}`))
 				return
 			}
+			fh, err := fhs[0].Open()
+			if err != nil {
+				w.WriteHeader(400)
+				return
+			}
+			raw, _ := io.ReadAll(fh)
+			_ = fh.Close()
 			f := File{
 				ID:          int(atomic.AddInt32(&state.nextID, 1)),
 				Type:        "challenge",
 				Location:    fmt.Sprintf("uploads/%d/%s", state.nextID, fhs[0].Filename),
+				SHA1:        fmt.Sprintf("%x", sha1.Sum(raw)),
 				ChallengeID: cid,
 			}
 			state.files[cid] = append(state.files[cid], f)
 			writeEnvelope(w, []File{f})
+		case method == "DELETE" && strings.HasPrefix(path, "/api/v1/files/"):
+			id := pathID(path)
+			for cid, fs := range state.files {
+				kept := fs[:0]
+				for _, f := range fs {
+					if f.ID != id {
+						kept = append(kept, f)
+					}
+				}
+				state.files[cid] = kept
+			}
+			writeEnvelope(w, map[string]any{})
 		default:
 			t.Logf("fake: unhandled %s %s", method, path)
 			writeEnvelope(w, map[string]any{})
