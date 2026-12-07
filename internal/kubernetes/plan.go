@@ -20,6 +20,9 @@ import (
 type Options struct {
 	CategoryFilter string
 	SlugFilter     string
+	// ImageTag pins registry images to an immutable tag (the git SHA
+	// `mctf build --push` pushed). Empty falls back to "latest".
+	ImageTag string
 }
 
 // KubeUnit holds everything needed to generate K8s manifests for one
@@ -90,7 +93,7 @@ func Plan(cfg *config.Config, challs []*challenge.Challenge, opts Options) ([]Ku
 			return nil, fmt.Errorf("%s/%s: deploy.internal_port required for kubernetes mode", c.CategoryDir, c.Slug)
 		}
 
-		image, err := resolveImage(c, cfg, registry)
+		image, err := resolveImage(c, cfg, registry, opts.ImageTag)
 		if err != nil {
 			return nil, fmt.Errorf("%s/%s: %w", c.CategoryDir, c.Slug, err)
 		}
@@ -147,8 +150,10 @@ type composeDoc struct {
 
 // resolveImage returns the container image for the challenge. It first
 // inspects the docker-compose.yml image: field; if absent it falls back
-// to <registry>/<event>-<cat>-<slug>:latest (matching mctf build naming).
-func resolveImage(c *challenge.Challenge, cfg *config.Config, registry string) (string, error) {
+// to <registry>/<event>-<cat>-<slug>:<tag> (matching mctf build naming).
+// The tag is the commit SHA when known: with a fixed :latest the
+// Deployment spec never changes, so a rebuilt image is never rolled out.
+func resolveImage(c *challenge.Challenge, cfg *config.Config, registry, tag string) (string, error) {
 	composePath := filepath.Join(c.ChallengeDir, "docker-compose.yml")
 	if data, err := os.ReadFile(composePath); err == nil {
 		if jsonBytes, err := yaml.YAMLToJSON(data); err == nil {
@@ -172,7 +177,10 @@ func resolveImage(c *challenge.Challenge, cfg *config.Config, registry string) (
 	if registry == "" {
 		return "", fmt.Errorf("no image: field in docker-compose.yml and registry.url not set — cannot resolve image for kubernetes deploy")
 	}
-	return build.ImageRef(registry, cfg.Event.Slug, c.CategoryDir, c.Slug, "latest"), nil
+	if tag == "" {
+		tag = "latest"
+	}
+	return build.ImageRef(registry, cfg.Event.Slug, c.CategoryDir, c.Slug, tag), nil
 }
 
 func parseSeconds(s string, def int) int {
