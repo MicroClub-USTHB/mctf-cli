@@ -389,7 +389,7 @@ func checkCTFdToken() Check {
 	return Check{
 		ID: "D021", Name: "CTFd token",
 		Status: StatusWarn, Detail: "MCTF_CTFD_TOKEN not set",
-		Suggest: "required for `mctf deploy` (CTFd registration)",
+		Suggest: "required for `mctf platform sync` and `platform configure` (export MCTF_CTFD_TOKEN)",
 	}
 }
 

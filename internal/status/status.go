@@ -199,14 +199,13 @@ func serviceURL(cfg *config.Config, c *challenge.Challenge) string {
 // Render produces the human-readable table.
 func Render(rows []Row) string {
 	var sb strings.Builder
-	const fmtLine = "  %-22s  %-10s  %-32s  %-10s  %s\n"
-	fmt.Fprintf(&sb, fmtLine, "CHALLENGE", "ARCHETYPE", "PROJECT/STATE", "UPTIME", "URL")
+	// The compose project name (mctf-<event>-<category>-<slug>) is long
+	// and derivable, and sharing a column with it got the state cut off;
+	// it stays in --json.
+	const fmtLine = "  %-22s  %-10s  %-12s  %-18s  %s\n"
+	fmt.Fprintf(&sb, fmtLine, "CHALLENGE", "ARCHETYPE", "STATE", "UPTIME", "URL")
 	for _, r := range rows {
-		state := r.State
-		if r.Project != "" {
-			state = r.Project + " (" + r.State + ")"
-		}
-		fmt.Fprintf(&sb, fmtLine, r.Challenge, r.Archetype, truncate(state, 32), r.Uptime, r.URL)
+		fmt.Fprintf(&sb, fmtLine, r.Challenge, r.Archetype, truncate(r.State, 12), r.Uptime, r.URL)
 	}
 	var nUp, nDown int
 	for _, r := range rows {

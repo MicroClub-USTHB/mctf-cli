@@ -123,7 +123,7 @@ var initCmd = &cobra.Command{
 			fmt.Printf("  cd %s\n", dir)
 		}
 		fmt.Printf("  mctf validate\n")
-		fmt.Printf("  cp -r templates/challenge_name challenges/<category>/<your-slug>\n")
+		fmt.Printf("  mctf init challenge <category>/<your-slug>\n")
 		return nil
 	},
 }

@@ -184,7 +184,9 @@ var (
 	reManifestDifficulty = regexp.MustCompile(`(?m)^(\s*difficulty:\s*)\S+(.*)$`)
 	reNeedDeployFalse    = regexp.MustCompile(`(?m)^(\s*need_deploy:\s+)false`)
 	reComposeName        = regexp.MustCompile(`(?m)^(name:\s*)\S+(.*)$`)
-	reWriteupTitle       = regexp.MustCompile(`(?m)^# .*$`)
+	// The active (uncommented) instanced-style port mapping line.
+	reComposeInstancedPort = regexp.MustCompile(`(?m)^(\s*- )"\$\{PORT_8000:-8000\}:8000"$`)
+	reWriteupTitle         = regexp.MustCompile(`(?m)^# .*$`)
 )
 
 func rewriteManifest(body string, v ChallengeVars) string {
@@ -286,7 +288,14 @@ func defaultServicePort(category string) int {
 
 func rewriteCompose(body string, v ChallengeVars) string {
 	// Compose's top-level "name:" wants a DNS-label slug, not the display name.
-	return reComposeName.ReplaceAllString(body, fmt.Sprintf(`${1}%s${2}`, v.Slug))
+	body = reComposeName.ReplaceAllString(body, fmt.Sprintf(`${1}%s${2}`, v.Slug))
+	if v.Archetype == "service" {
+		// A service publishes deploy.port literally (rule D001); the
+		// template's ${PORT_8000} mapping is the instanced form.
+		body = reComposeInstancedPort.ReplaceAllString(body,
+			fmt.Sprintf(`${1}"%d:8000"`, defaultServicePort(v.Category)))
+	}
+	return body
 }
 
 func rewriteWriteup(body string, v ChallengeVars) string {

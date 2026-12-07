@@ -158,6 +158,19 @@ func TestChallenge_ServiceArchetypeWritesDeployBlock(t *testing.T) {
 	if strings.Contains(got, "# Uncomment when need_deploy: true.") {
 		t.Errorf("commented-out template still present:\n%s", got)
 	}
+
+	// The compose file must publish deploy.port literally, or the fresh
+	// scaffold fails validate (D001).
+	compose, err := os.ReadFile(filepath.Join(dir, "challenges", "misc", "welcome", "challenge", "docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(compose), `- "14500:8000"`) {
+		t.Errorf("service compose should publish 14500:8000:\n%s", compose)
+	}
+	if strings.Contains(string(compose), `      - "${PORT_8000`) {
+		t.Errorf("service compose still has the instanced port mapping:\n%s", compose)
+	}
 }
 
 func TestChallenge_InstancedArchetypeWritesDeployBlock(t *testing.T) {
