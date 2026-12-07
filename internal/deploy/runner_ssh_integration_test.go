@@ -205,6 +205,9 @@ func waitSSH(t *testing.T, host string, port int, keyPath string) {
 			"-o", "BatchMode=yes",
 			"-o", "StrictHostKeyChecking=accept-new",
 			"-o", "ConnectTimeout=2",
+			// Without this an agent holding several keys exhausts sshd's
+			// MaxAuthTries before the test key is offered.
+			"-o", "IdentitiesOnly=yes",
 			"-i", keyPath,
 			"-p", strconv.Itoa(port),
 			"root@"+host,
