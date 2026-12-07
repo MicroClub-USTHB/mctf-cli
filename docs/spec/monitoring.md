@@ -78,3 +78,9 @@ After `mctf monitoring up`:
 - Grafana — `http://localhost:<grafana_port>` (`admin` / `grafana_password`)
 - Prometheus — `http://localhost:<prometheus_port>`
 - cAdvisor — `http://localhost:<cadvisor_port>`
+
+The three ports are published on `127.0.0.1` only: cAdvisor and Prometheus
+have no authentication, Grafana defaults to `admin` / `admin`, and ports
+Docker publishes bypass host firewalls such as ufw. On a remote server,
+reach them through an SSH tunnel, for example
+`ssh -L 3000:localhost:3000 <host>`.

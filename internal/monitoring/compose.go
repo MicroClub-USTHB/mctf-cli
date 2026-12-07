@@ -41,7 +41,7 @@ func ComposeConfig(opts Options) []byte {
 	fmt.Fprintf(&b, "      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro\n")
 	fmt.Fprintf(&b, "      - prometheus-data:/prometheus\n")
 	fmt.Fprintf(&b, "    ports:\n")
-	fmt.Fprintf(&b, "      - %q\n", fmt.Sprintf("%d:9090", opts.PrometheusPort))
+	fmt.Fprintf(&b, "      - %q\n", fmt.Sprintf("127.0.0.1:%d:9090", opts.PrometheusPort))
 	fmt.Fprintf(&b, "    extra_hosts:\n")
 	fmt.Fprintf(&b, "      - %q\n", fmt.Sprintf("%s:host-gateway", HostGateway))
 
@@ -58,7 +58,7 @@ func ComposeConfig(opts Options) []byte {
 	fmt.Fprintf(&b, "      - /var/lib/docker/:/var/lib/docker:ro\n")
 	fmt.Fprintf(&b, "      - /dev/disk/:/dev/disk:ro\n")
 	fmt.Fprintf(&b, "    ports:\n")
-	fmt.Fprintf(&b, "      - %q\n", fmt.Sprintf("%d:%d", opts.CadvisorPort, cadvisorInternalPort))
+	fmt.Fprintf(&b, "      - %q\n", fmt.Sprintf("127.0.0.1:%d:%d", opts.CadvisorPort, cadvisorInternalPort))
 
 	// Grafana
 	fmt.Fprintf(&b, "  grafana:\n")
@@ -75,7 +75,7 @@ func ComposeConfig(opts Options) []byte {
 	fmt.Fprintf(&b, "      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro\n")
 	fmt.Fprintf(&b, "      - grafana-data:/var/lib/grafana\n")
 	fmt.Fprintf(&b, "    ports:\n")
-	fmt.Fprintf(&b, "      - %q\n", fmt.Sprintf("%d:3000", opts.GrafanaPort))
+	fmt.Fprintf(&b, "      - %q\n", fmt.Sprintf("127.0.0.1:%d:3000", opts.GrafanaPort))
 
 	b.WriteString("\nvolumes:\n")
 	b.WriteString("  prometheus-data:\n")
