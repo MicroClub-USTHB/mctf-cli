@@ -59,15 +59,13 @@ func Plan(cfg *config.Config, eventRoot string, challs []*challenge.Challenge) (
 	}
 	out.Files[filepath.Join(challengesRoot, "index.json")] = idx
 
-	// 5. Traefik ingress config (Docker mode + ingress=traefik only)
-	if shouldEmitTraefik(cfg) {
-		entries, err := ingress.PlanEntries(cfg, challs)
-		if err != nil {
-			return nil, fmt.Errorf("ingress: %w", err)
-		}
-		ingressDir := filepath.Join(eventRoot, "ingress", "traefik")
-		out.Files[filepath.Join(ingressDir, "traefik.yml")] = ingress.TraefikStatic(cfg)
-		out.Files[filepath.Join(ingressDir, "dynamic", "dynamic.yml")] = ingress.TraefikDynamic(entries)
+	// 5. Traefik ingress (docker/ssh mode with deploy.docker.ingress: traefik)
+	ingressFiles, err := ingress.Files(cfg, challs)
+	if err != nil {
+		return nil, fmt.Errorf("ingress: %w", err)
+	}
+	for rel, data := range ingressFiles {
+		out.Files[filepath.Join(eventRoot, rel)] = data
 	}
 
 	if shouldEmitPrometheus(cfg, challs) {
@@ -79,19 +77,6 @@ func Plan(cfg *config.Config, eventRoot string, challs []*challenge.Challenge) (
 	}
 
 	return out, nil
-}
-
-func shouldEmitTraefik(cfg *config.Config) bool {
-	if cfg == nil || cfg.Deploy == nil {
-		return false
-	}
-	if cfg.Deploy.Mode != "docker" {
-		return false
-	}
-	if cfg.Deploy.Docker == nil {
-		return false
-	}
-	return cfg.Deploy.Docker.Ingress == "traefik"
 }
 
 // shouldEmitPrometheus reports whether the prometheus scrape config

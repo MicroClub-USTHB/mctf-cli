@@ -99,8 +99,11 @@ func (r *SSHRunner) remoteProjectDir(u Unit) string {
 	return filepath.ToSlash(filepath.Join(r.RemoteRoot, u.ProjectName))
 }
 
+// remoteChallengeDir is where scp -r lands u.Cwd: the project dir plus
+// the folder's own name ("challenge" for a challenge, "traefik" for the
+// ingress).
 func (r *SSHRunner) remoteChallengeDir(u Unit) string {
-	return filepath.ToSlash(filepath.Join(r.remoteProjectDir(u), "challenge"))
+	return filepath.ToSlash(filepath.Join(r.remoteProjectDir(u), filepath.Base(u.Cwd)))
 }
 
 func (r *SSHRunner) remoteComposeCommand(u Unit, action string, volumes bool) string {

@@ -28,8 +28,12 @@ registry:
 deploy:
   mode: docker
   docker:
-    network: "{{.EventSlug}}-net"
+    # traefik: deploy also runs Traefik on :80/:443 and serves each HTTP
+    # service at https://<subdomain>.<domain> (point *.<domain> at the
+    # server). none: players use the published ports directly.
     ingress: traefik
+    # Let's Encrypt certificates; without it Traefik's are self-signed.
+    # acme_email: "ops@example.com"
 
 platform:
   type: ctfd

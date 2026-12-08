@@ -1,7 +1,6 @@
 package ingress
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,26 +9,19 @@ import (
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
 )
 
-func mkChallenge(t *testing.T, root, cat, slug string, arch challenge.Archetype, internal int, sub string, tcp, noSSL bool, compose string) *challenge.Challenge {
-	t.Helper()
-	chRoot := filepath.Join(root, cat, slug)
-	chDir := filepath.Join(chRoot, "challenge")
-	if err := os.MkdirAll(chDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if compose != "" {
-		_ = os.WriteFile(filepath.Join(chDir, "docker-compose.yml"), []byte(compose), 0o644)
-	}
+func mkChallenge(cat, slug string, arch challenge.Archetype, sub string, port int, tcp, noSSL bool) *challenge.Challenge {
 	d := &challenge.DeployBlock{Subdomain: sub, TCP: tcp, NoSSL: noSSL}
-	if internal > 0 {
-		ip := internal
-		d.InternalPort = &ip
+	if port > 0 {
+		p := port
+		d.Port = &p
 	}
+	internal := 8000
+	d.InternalPort = &internal
 	if arch == challenge.ArchetypeInstanced {
 		d.DynamicInstances = true
 	}
 	return &challenge.Challenge{
-		Slug: slug, CategoryDir: cat, RootDir: chRoot, ChallengeDir: chDir,
+		Slug: slug, CategoryDir: cat,
 		Manifest: challenge.Manifest{
 			Schema:    1,
 			Challenge: challenge.ChallengeBlock{Name: slug, Category: cat, NeedDeploy: true},
@@ -43,244 +35,145 @@ func sampleCfg() *config.Config {
 	return &config.Config{
 		Version: 1,
 		Event:   config.Event{Slug: "evt", Domain: "ctf.example.com"},
-		Deploy:  &config.Deploy{Mode: "docker", Docker: &config.DockerDeploy{Network: "evt-net", Ingress: "traefik"}},
+		Deploy:  &config.Deploy{Mode: "docker", Docker: &config.DockerDeploy{Ingress: "traefik"}},
 	}
 }
 
-const composeApp = `services:
-  app:
-    build:
-      context: .
-`
-
-func TestPlanEntries_SkipsInstanced(t *testing.T) {
-	root := t.TempDir()
+func TestPlanEntries_RoutesHTTPServicesToHostPort(t *testing.T) {
 	challs := []*challenge.Challenge{
-		mkChallenge(t, root, "web", "i", challenge.ArchetypeInstanced, 8000, "iweb", false, false, composeApp),
-		mkChallenge(t, root, "misc", "s", challenge.ArchetypeService, 8000, "sweb", false, false, composeApp),
+		mkChallenge("web", "login", challenge.ArchetypeService, "login", 10500, false, false),
+		mkChallenge("pwn", "inst", challenge.ArchetypeInstanced, "inst", 0, false, false),
+		mkChallenge("pwn", "bof", challenge.ArchetypeService, "bof", 13000, true, false),
 	}
 	got, err := PlanEntries(sampleCfg(), challs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].Challenge != "misc/s" {
-		t.Errorf("plan = %+v", got)
-	}
-}
-
-func TestPlanEntries_HTTPEntryShape(t *testing.T) {
-	root := t.TempDir()
-	c := mkChallenge(t, root, "misc", "welcome", challenge.ArchetypeService, 8000, "welcome", false, false, composeApp)
-	got, err := PlanEntries(sampleCfg(), []*challenge.Challenge{c})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if len(got) != 1 {
-		t.Fatalf("want 1 entry, got %d", len(got))
+		t.Fatalf("want only the HTTP service routed (not instanced, not TCP), got %+v", got)
 	}
 	e := got[0]
-	if e.Name != "mctf-evt-misc-welcome" {
-		t.Errorf("name = %q", e.Name)
-	}
-	if e.HostRule != "Host(`welcome.ctf.example.com`)" {
-		t.Errorf("host rule = %q", e.HostRule)
-	}
-	if e.Backend != "http://mctf-evt-misc-welcome-app-1:8000" {
-		t.Errorf("backend = %q", e.Backend)
-	}
-	if e.EntryPt != "websecure" {
-		t.Errorf("entrypoint = %q", e.EntryPt)
+	if e.Name != "mctf-evt-web-login" || e.Host != "login.ctf.example.com" || e.Backend != "http://127.0.0.1:10500" {
+		t.Errorf("entry = %+v", e)
 	}
 }
 
-func TestPlanEntries_TCPEntryShape(t *testing.T) {
-	root := t.TempDir()
-	c := mkChallenge(t, root, "pwn", "baby", challenge.ArchetypeService, 5000, "baby", true, false, composeApp)
-	got, err := PlanEntries(sampleCfg(), []*challenge.Challenge{c})
+func TestPlanEntries_Requirements(t *testing.T) {
+	cases := map[string]*challenge.Challenge{
+		"deploy.port":      mkChallenge("web", "a", challenge.ArchetypeService, "a", 0, false, false),
+		"deploy.subdomain": mkChallenge("web", "b", challenge.ArchetypeService, "", 10500, false, false),
+	}
+	for want, c := range cases {
+		if _, err := PlanEntries(sampleCfg(), []*challenge.Challenge{c}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want an error naming %s, got %v", want, err)
+		}
+	}
+	cfg := sampleCfg()
+	cfg.Event.Domain = ""
+	ok := mkChallenge("web", "c", challenge.ArchetypeService, "c", 10500, false, false)
+	if _, err := PlanEntries(cfg, []*challenge.Challenge{ok}); err == nil || !strings.Contains(err.Error(), "event.domain") {
+		t.Errorf("want an event.domain error, got %v", err)
+	}
+}
+
+func TestTraefikDynamic_SelfSignedByDefault(t *testing.T) {
+	cfg := sampleCfg()
+	entries, err := PlanEntries(cfg, []*challenge.Challenge{
+		mkChallenge("web", "b", challenge.ArchetypeService, "b", 10501, false, false),
+		mkChallenge("web", "a", challenge.ArchetypeService, "a", 10500, false, true),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := got[0]
-	if !strings.HasPrefix(e.HostRule, "HostSNI(") {
-		t.Errorf("tcp router should use HostSNI: %q", e.HostRule)
+	got := string(TraefikDynamic(cfg, entries))
+	for _, want := range []string{
+		"rule: Host(`a.ctf.example.com`)",
+		"- url: http://127.0.0.1:10500",
+		"tls: {}",
+		"service: noop@internal",
+		"scheme: https",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("dynamic config missing %q\n%s", want, got)
+		}
 	}
-	if e.Backend != "mctf-evt-pwn-baby-app-1:5000" {
-		t.Errorf("backend = %q (no scheme for TCP)", e.Backend)
+	if strings.Index(got, "mctf-evt-web-a:") > strings.Index(got, "mctf-evt-web-b:") {
+		t.Errorf("routers not sorted:\n%s", got)
 	}
-	if e.EntryPt != "tcp" {
-		t.Errorf("entrypoint = %q", e.EntryPt)
+	// The no_ssl service is served on :80 without TLS.
+	a := got[strings.Index(got, "    mctf-evt-web-a:"):strings.Index(got, "    mctf-evt-web-b:")]
+	if !strings.Contains(a, "entryPoints: [web]") || strings.Contains(a, "tls") {
+		t.Errorf("no_ssl router should be plain :80:\n%s", a)
 	}
-}
-
-func TestPlanEntries_RequiresInternalPort(t *testing.T) {
-	root := t.TempDir()
-	c := mkChallenge(t, root, "misc", "x", challenge.ArchetypeService, 0, "x", false, false, composeApp)
-	_, err := PlanEntries(sampleCfg(), []*challenge.Challenge{c})
-	if err == nil || !strings.Contains(err.Error(), "internal_port") {
-		t.Errorf("expected internal_port error, got %v", err)
-	}
-}
-
-func TestPlanEntries_RequiresSubdomain(t *testing.T) {
-	root := t.TempDir()
-	c := mkChallenge(t, root, "misc", "x", challenge.ArchetypeService, 8000, "", false, false, composeApp)
-	_, err := PlanEntries(sampleCfg(), []*challenge.Challenge{c})
-	if err == nil || !strings.Contains(err.Error(), "subdomain") {
-		t.Errorf("expected subdomain error, got %v", err)
+	if string(TraefikDynamic(cfg, entries)) != got {
+		t.Error("output is not deterministic")
 	}
 }
 
-func TestTraefikDynamic_StableOrder(t *testing.T) {
-	// Three entries in arbitrary input order — output should be sorted
-	// by router name and byte-deterministic.
-	entries := []Entry{
-		{Name: "z", HostRule: "Host(`z`)", Backend: "http://z:1", EntryPt: "websecure"},
-		{Name: "a", HostRule: "Host(`a`)", Backend: "http://a:1", EntryPt: "websecure"},
-		{Name: "m", HostRule: "Host(`m`)", Backend: "http://m:1", EntryPt: "websecure"},
+func TestTraefikACME(t *testing.T) {
+	cfg := sampleCfg()
+	cfg.Deploy.Docker.ACMEEmail = "ops@example.com"
+	entries, _ := PlanEntries(cfg, []*challenge.Challenge{
+		mkChallenge("web", "a", challenge.ArchetypeService, "a", 10500, false, false),
+	})
+	if dyn := string(TraefikDynamic(cfg, entries)); !strings.Contains(dyn, "certResolver: letsencrypt") {
+		t.Errorf("routers should use the ACME resolver:\n%s", dyn)
 	}
-	a := TraefikDynamic(entries)
-	b := TraefikDynamic(entries)
-	if string(a) != string(b) {
-		t.Errorf("non-deterministic output")
-	}
-	out := string(a)
-	pa := strings.Index(out, "    a:")
-	pm := strings.Index(out, "    m:")
-	pz := strings.Index(out, "    z:")
-	if pa >= pm || pm >= pz {
-		t.Errorf("not sorted: a=%d m=%d z=%d\n%s", pa, pm, pz, out)
-	}
-}
-
-func TestTraefikDynamic_HTTPAndTCPSplit(t *testing.T) {
-	entries := []Entry{
-		{Name: "h", HostRule: "Host(`h`)", Backend: "http://h:1", EntryPt: "websecure"},
-		{Name: "t", HostRule: "HostSNI(`t`)", Backend: "t:1", EntryPt: "tcp", TCP: true},
-	}
-	out := string(TraefikDynamic(entries))
-	httpAt := strings.Index(out, "http:")
-	tcpAt := strings.Index(out, "tcp:")
-	if httpAt < 0 || tcpAt < 0 {
-		t.Fatalf("missing sections:\n%s", out)
-	}
-	if httpAt >= tcpAt {
-		t.Errorf("http should come before tcp")
-	}
-}
-
-func TestTraefikStatic_HasEntrypoints(t *testing.T) {
-	out := string(TraefikStatic(sampleCfg()))
-	for _, want := range []string{"web:", "websecure:", "tcp:", "providers:", "file:"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("static missing %q\n%s", want, out)
+	static := string(TraefikStatic(cfg))
+	for _, want := range []string{`email: "ops@example.com"`, "httpChallenge:", "entryPoint: web", "storage: /letsencrypt/acme.json"} {
+		if !strings.Contains(static, want) {
+			t.Errorf("static config missing %q\n%s", want, static)
 		}
 	}
 }
 
-func TestComposeServiceName_PicksFirstAlpha(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "docker-compose.yml")
-	_ = os.WriteFile(p, []byte(`services:
-  zeta: { image: x }
-  alpha: { image: x }
-`), 0o644)
-	got, err := composeServiceName(p)
-	if err != nil {
-		t.Fatal(err)
+func TestTraefikStatic_NoDashboardNoTCP(t *testing.T) {
+	got := string(TraefikStatic(sampleCfg()))
+	if !strings.Contains(got, `address: ":80"`) || !strings.Contains(got, `address: ":443"`) {
+		t.Errorf("missing web entry points:\n%s", got)
 	}
-	if got != "alpha" {
-		t.Errorf("want alpha, got %q", got)
+	if strings.Contains(got, "31337") || strings.Contains(got, "dashboard: true") || strings.Contains(got, "certificatesResolvers") {
+		t.Errorf("unexpected tcp entry point, dashboard or resolver:\n%s", got)
 	}
 }
 
-func TestComposeServiceName_HonorsContainerName(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "docker-compose.yml")
-	_ = os.WriteFile(p, []byte(`services:
-  app:
-    image: x
-    container_name: my-pinned-app
-`), 0o644)
-	got, err := composeServiceName(p)
-	if err != nil {
-		t.Fatal(err)
+func TestTraefikCompose_HostNetworkAndConfigDigest(t *testing.T) {
+	cfg := sampleCfg()
+	a := string(TraefikCompose(cfg, []byte("one")))
+	b := string(TraefikCompose(cfg, []byte("two")))
+	for _, want := range []string{"name: mctf-evt-ingress", "image: " + Image, "network_mode: host", "./dynamic:/etc/traefik/dynamic:ro"} {
+		if !strings.Contains(a, want) {
+			t.Errorf("compose missing %q\n%s", want, a)
+		}
 	}
-	if got != "my-pinned-app" {
-		t.Errorf("want pinned name, got %q", got)
+	if a == b {
+		t.Error("a changed static config must change the compose file so the container is recreated")
 	}
 }
 
-func TestPlanEntries_SelectsServiceExposingPort(t *testing.T) {
-	root := t.TempDir()
-	composeMulti := `services:
-  db:
-    image: postgres:15
-    ports:
-      - "5432:5432"
-  web:
-    build: .
-    ports:
-      - "8000:8000"
-`
-	c := mkChallenge(t, root, "web", "multi", challenge.ArchetypeService, 8000, "multi", false, false, composeMulti)
-	got, err := PlanEntries(sampleCfg(), []*challenge.Challenge{c})
+func TestFiles(t *testing.T) {
+	challs := []*challenge.Challenge{mkChallenge("web", "a", challenge.ArchetypeService, "a", 10500, false, false)}
+	files, err := Files(sampleCfg(), challs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 {
-		t.Fatalf("want 1 entry, got %d", len(got))
+	for _, rel := range []string{"traefik.yml", filepath.Join("dynamic", "dynamic.yml"), "docker-compose.yml"} {
+		if _, ok := files[filepath.Join(Dir, rel)]; !ok {
+			t.Errorf("missing %s", rel)
+		}
 	}
-	want := "http://mctf-evt-web-multi-web-1:8000"
-	if got[0].Backend != want {
-		t.Errorf("backend = %q, want %q", got[0].Backend, want)
-	}
-}
 
-func TestPlanEntries_HonorsExplicitContainerName(t *testing.T) {
-	root := t.TempDir()
-	composePinned := `services:
-  web:
-    build: .
-    container_name: custom-web-app
-    ports:
-      - "8000:8000"
-`
-	c := mkChallenge(t, root, "web", "pinned", challenge.ArchetypeService, 8000, "pinned", false, false, composePinned)
-	got, err := PlanEntries(sampleCfg(), []*challenge.Challenge{c})
-	if err != nil {
-		t.Fatal(err)
+	ssh := sampleCfg()
+	ssh.Deploy.Mode = "ssh"
+	if files, _ := Files(ssh, challs); len(files) != 3 {
+		t.Error("ssh mode must get the ingress too")
 	}
-	if len(got) != 1 {
-		t.Fatalf("want 1 entry, got %d", len(got))
-	}
-	want := "http://custom-web-app:8000"
-	if got[0].Backend != want {
-		t.Errorf("backend = %q, want %q", got[0].Backend, want)
-	}
-}
-
-func TestPlanEntries_MultiServiceWithContainerName(t *testing.T) {
-	root := t.TempDir()
-	composeMultiPinned := `services:
-  db:
-    image: postgres:15
-    container_name: custom-db
-  web:
-    build: .
-    container_name: custom-web
-    ports:
-      - "8000:8000"
-`
-	c := mkChallenge(t, root, "web", "multipin", challenge.ArchetypeService, 8000, "multipin", false, false, composeMultiPinned)
-	got, err := PlanEntries(sampleCfg(), []*challenge.Challenge{c})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("want 1 entry, got %d", len(got))
-	}
-	want := "http://custom-web:8000"
-	if got[0].Backend != want {
-		t.Errorf("backend = %q, want %q", got[0].Backend, want)
+	for name, cfg := range map[string]*config.Config{
+		"ingress none": {Event: sampleCfg().Event, Deploy: &config.Deploy{Mode: "docker", Docker: &config.DockerDeploy{Ingress: "none"}}},
+		"kubernetes":   {Event: sampleCfg().Event, Deploy: &config.Deploy{Mode: "kubernetes", Docker: &config.DockerDeploy{Ingress: "traefik"}}},
+	} {
+		if files, _ := Files(cfg, challs); files != nil {
+			t.Errorf("%s: want no ingress files", name)
+		}
 	}
 }

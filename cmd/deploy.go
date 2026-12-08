@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/MicroClub-USTHB/mctf-cli/internal/ingress"
+
 	"github.com/spf13/cobra"
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
@@ -196,7 +198,12 @@ var deployCmd = &cobra.Command{
 			return fmt.Errorf("deployment blocked by plugin: %w", err)
 		}
 
-		if err := deploy.ApplyUp(ctx, runner, plan); err != nil {
+		err = deploy.ApplyUp(ctx, runner, plan)
+		if err == nil {
+			// The ingress comes up after the challenges it routes to.
+			err = upIngress(ctx, runner, targetDir, flagDeployDryRun)
+		}
+		if err != nil {
 			_ = pm.Dispatch(ctx, plugin.HookAfterDeploy, deployHookPayload(cfg, mode, "after", flagDeployDryRun, plan, "failed", err))
 			notifyDiscord(ctx, "deploy failed", "error", fmt.Sprintf("%s: %v", planSlugs(plan), err))
 			return err
@@ -416,7 +423,13 @@ var downCmd = &cobra.Command{
 			return fmt.Errorf("teardown blocked by plugin: %w", err)
 		}
 
-		if err := deploy.ApplyDown(ctx, runner, plan, flagDownVolumes); err != nil {
+		err = deploy.ApplyDown(ctx, runner, plan, flagDownVolumes)
+		if err == nil && flagDownCat == "" && flagDownSlug == "" {
+			// A full teardown also stops the ingress; a filtered one
+			// leaves it routing the remaining challenges.
+			err = downIngress(ctx, runner, flagDir, flagDownVolumes)
+		}
+		if err != nil {
 			hookErr := pm.Dispatch(ctx, plugin.HookAfterDown,
 				deployHookPayload(cfg, mode, "after", flagDownDryRun, plan, "failed", err))
 			notifyDiscord(ctx, "teardown failed", "error",
@@ -440,6 +453,81 @@ var downCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// ingressUnit returns the deploy unit that runs the event's Traefik
+// ingress, rendering its files under root first when write is set. ok is
+// false when the event does not use Traefik ingress.
+func ingressUnit(root string, write bool) (u deploy.Unit, ok bool, err error) {
+	cfg, err := config.Load(root)
+	if err != nil {
+		return u, false, err
+	}
+	challs, _, err := challenge.Discover(root, cfg.ChallengesDir)
+	if err != nil {
+		return u, false, err
+	}
+	files, err := ingress.Files(cfg, challs)
+	if err != nil {
+		return u, false, fmt.Errorf("ingress: %w", err)
+	}
+	if files == nil {
+		return u, false, nil
+	}
+	if write {
+		for rel, data := range files {
+			path := filepath.Join(root, rel)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				return u, false, err
+			}
+			if err := os.WriteFile(path, data, 0o644); err != nil {
+				return u, false, err
+			}
+		}
+	}
+	dir, err := filepath.Abs(filepath.Join(root, ingress.Dir))
+	if err != nil {
+		return u, false, err
+	}
+	return deploy.Unit{
+		Challenge:   "ingress/traefik",
+		Category:    "ingress",
+		Slug:        "traefik",
+		EventSlug:   cfg.Event.Slug,
+		ProjectName: ingress.ProjectName(cfg),
+		Cwd:         dir,
+		ComposeFile: filepath.Join(dir, "docker-compose.yml"),
+	}, true, nil
+}
+
+// upIngress renders and starts the Traefik ingress when the event uses
+// one. Re-running it is cheap: compose leaves an unchanged container
+// alone and Traefik hot-reloads the dynamic routes.
+func upIngress(ctx context.Context, runner deploy.Runner, root string, dryRun bool) error {
+	u, ok, err := ingressUnit(root, !dryRun)
+	if err != nil || !ok {
+		return err
+	}
+	fmt.Printf("\ningress: %s (Traefik on :80/:443)\n", u.ProjectName)
+	if err := runner.Up(ctx, u); err != nil {
+		return fmt.Errorf("ingress: up failed: %w", err)
+	}
+	return nil
+}
+
+// downIngress stops the Traefik ingress when the event uses one.
+func downIngress(ctx context.Context, runner deploy.Runner, root string, volumes bool) error {
+	u, ok, err := ingressUnit(root, false)
+	if err != nil || !ok {
+		return err
+	}
+	if _, err := os.Stat(u.ComposeFile); err != nil {
+		return nil // never deployed from this checkout
+	}
+	if err := runner.Down(ctx, u, volumes); err != nil {
+		return fmt.Errorf("ingress: down failed: %w", err)
+	}
+	return nil
 }
 
 // validDeployModes is the closed set accepted by deploy.mode and --mode.

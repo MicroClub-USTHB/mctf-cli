@@ -31,8 +31,12 @@ registry:
 deploy:
   mode: docker  # or: ssh
   docker:
-    network: "sample-event-net"
+    # traefik: deploy also runs Traefik on :80/:443 and serves each HTTP
+    # service at https://<subdomain>.<domain> (point *.<domain> at the
+    # server). none: players use the published ports directly.
     ingress: traefik
+    # Let's Encrypt certificates; without it Traefik's are self-signed.
+    # acme_email: "ops@example.com"
   # To switch this event to remote-host deploy, change `mode` to `ssh`
   # and uncomment the block below.
   # ssh:

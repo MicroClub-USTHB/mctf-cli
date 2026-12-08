@@ -158,8 +158,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "network": { "type": "string" },
-            "ingress": { "enum": ["traefik", "none"], "default": "traefik" }
+            "network": { "type": "string", "description": "Unused: each challenge keeps its own compose network. Accepted for compatibility." },
+            "ingress": { "enum": ["traefik", "none"], "default": "none", "description": "traefik: mctf deploy runs Traefik on the host (ports 80/443) and routes https://<subdomain>.<event.domain> to each HTTP service. Applies to deploy.mode docker and ssh." },
+            "acme_email": { "type": "string", "format": "email", "description": "With ingress: traefik, obtain Let's Encrypt certificates (HTTP-01) for this account email. Without it Traefik serves a self-signed certificate." }
           }
         },
         "ssh": {
