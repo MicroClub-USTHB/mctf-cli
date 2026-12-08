@@ -124,7 +124,9 @@ func TestComposeConfig_PinnedImagesAndWiring(t *testing.T) {
 	for _, want := range []string{
 		prometheusImage, grafanaImage, cadvisorImage,
 		"host.docker.internal:host-gateway",
-		`"9090:9090"`, `"3000:3000"`, `"8081:8080"`,
+		// Loopback only: cAdvisor and Prometheus have no auth and Grafana
+		// defaults to admin/admin, and Docker-published ports skip ufw.
+		`"127.0.0.1:9090:9090"`, `"127.0.0.1:3000:3000"`, `"127.0.0.1:8081:8080"`,
 		"GF_SECURITY_ADMIN_PASSWORD=pw",
 		"retention.time=7d",
 		"prometheus-data:",

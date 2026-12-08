@@ -167,12 +167,13 @@ func TestParseComposeJSON_Empty(t *testing.T) {
 
 func TestRender_HasSummary(t *testing.T) {
 	rows := []Row{
-		{Challenge: "misc/a", Archetype: "service", State: "running"},
+		{Challenge: "misc/a", Archetype: "service", State: "running", Project: "mctf-a-very-long-event-slug-misc-a"},
 		{Challenge: "misc/b", Archetype: "service", State: "exited"},
 		{Challenge: "crypto/c", Archetype: "static", State: "static"},
 	}
 	out := Render(rows)
-	for _, want := range []string{"misc/a", "misc/b", "crypto/c", "2 service(s)", "1 running", "1 not running"} {
+	// "exited" must survive a long project name (it used to be cut off).
+	for _, want := range []string{"misc/a", "misc/b", "crypto/c", " running ", " exited ", "2 service(s)", "1 running", "1 not running"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("render missing %q\n%s", want, out)
 		}

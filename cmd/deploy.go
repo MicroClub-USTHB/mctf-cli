@@ -517,9 +517,20 @@ func applyKube(ctx context.Context, cfg *config.Config, challs []*challenge.Chal
 	kcfg.Deploy = &kdeploy
 	cfg = &kcfg
 
+	// Pin registry images to the commit `mctf build --push` tagged, as
+	// docker mode does, so a new build actually rolls out.
+	tag := ""
+	if verb == "up" && cfg.Registry != nil && cfg.Registry.URL != "" {
+		sha, err := mctfgit.GetSHA(flagDir, "HEAD")
+		if err != nil {
+			return fmt.Errorf("could not resolve HEAD: %w", err)
+		}
+		tag = sha
+	}
 	plan, err := kubernetes.Plan(cfg, challs, kubernetes.Options{
 		CategoryFilter: cat,
 		SlugFilter:     slug,
+		ImageTag:       tag,
 	})
 	if err != nil {
 		return err

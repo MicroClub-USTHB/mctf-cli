@@ -406,10 +406,18 @@ func diffFiles(have []File, want []FileDelta) []FileDelta {
 		wantIdx[f.WantedName] = f
 	}
 	haveIdx := map[string]File{}
-	for _, f := range have {
-		haveIdx[f.Basename()] = f
-	}
 	var out []FileDelta
+	for _, f := range have {
+		name := f.Basename()
+		if _, dup := haveIdx[name]; dup {
+			// Same name attached twice (left by older mctf builds that
+			// never saw remote files): keep one, drop the extra copy.
+			f := f
+			out = append(out, FileDelta{Op: "delete", Existing: &f, WantedName: name})
+			continue
+		}
+		haveIdx[name] = f
+	}
 	for name, w := range wantIdx {
 		h, ok := haveIdx[name]
 		if !ok {

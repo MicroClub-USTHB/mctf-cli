@@ -61,6 +61,14 @@ All features below are merged into `develop` and pass CI. Not yet released to `m
 
 ### Fixes & Refactors
 
+- `fix(platform)`: `platform configure` sends CTFd `start` / `end` as Unix seconds. RFC 3339 strings made every CTFd API request answer 500 until the configs were reset.
+- `fix(platform)`: CTFd requests always declare `Content-Type: application/json`; without it CTFd redirected token-authenticated GETs to its HTML login page, so `platform sync` and `unsync` failed on a real instance.
+- `fix(platform)`: CTFd asset sync reads `/api/v1/challenges/{id}/files`. The global file listing has no `challenge_id`, so remote files were never seen: a changed asset was uploaded next to the stale copy and a removed one was never deleted. Duplicate copies left by earlier syncs are now removed.
+- `fix(kubernetes)`: registry images are pinned to the HEAD commit tag `mctf build --push` pushed, as in docker mode; with `:latest` the Deployment never changed and a rebuilt image was never rolled out.
+- `fix(monitoring)`: Prometheus, Grafana and cAdvisor publish on `127.0.0.1` only (reach them through an SSH tunnel); they were reachable from anywhere with Grafana's default `admin` / `admin`.
+- `fix(scaffold)`: `init challenge --archetype service` writes `deploy.port` into the compose port mapping, so a fresh scaffold passes `validate` (D001).
+- `fix(status)`: the state has its own column; long compose project names used to cut it off.
+- `fix(cli)`: `mctf init` suggests `mctf init challenge`, and doctor D021 names `platform sync` as the command that needs `MCTF_CTFD_TOKEN`.
 - `fix(instancer)`: the instance store is locked across processes (`flock`) and reloaded before each write, so concurrent spawns no longer lose instances or resurrect deleted ones (#79).
 - `fix(infra)`: the firewall opens the instancer host-port range (`30000-32999`) when the event has instanced challenges (#77).
 - `fix(instance)`: `mctf instance spawn` works with a relative event directory, and `--host-port-range` accepts a single port (`31337-31337`) and rejects ports outside 1-65535.

@@ -121,6 +121,21 @@ func TestPlan_ImageFromRegistry(t *testing.T) {
 	}
 }
 
+// A fixed :latest never changes the Deployment spec, so a rebuilt image
+// would never roll out; the registry image must carry the build's tag.
+func TestPlan_ImagePinnedToTag(t *testing.T) {
+	root := t.TempDir()
+	challs := []*challenge.Challenge{newServiceChall(t, root, "misc", "welcome", 14000, 8000, "welcome")}
+	plan, err := Plan(cfgK8s("ctf", "nginx"), challs, Options{ImageTag: "a1b2c3d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "registry.example.com/evt-misc-welcome:a1b2c3d"
+	if plan[0].Image != want {
+		t.Errorf("image = %q, want %q", plan[0].Image, want)
+	}
+}
+
 func TestPlan_ImageFromCompose(t *testing.T) {
 	root := t.TempDir()
 	c := newServiceChall(t, root, "misc", "welcome", 14000, 8000, "welcome")
