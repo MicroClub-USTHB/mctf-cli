@@ -17,6 +17,7 @@ import (
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/connection"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/deploy"
 )
 
@@ -129,7 +130,7 @@ func Run(ctx context.Context, cfg *config.Config, challs []*challenge.Challenge,
 			row.URL = instancerURL(cfg)
 		case challenge.ArchetypeService:
 			row.Project = deploy.ProjectName(cfg, c)
-			row.URL = serviceURL(cfg, c)
+			row.URL = connection.Info(cfg, c)
 			containers, err := inspector.Inspect(ctx, row.Project, c.ChallengeDir+"/docker-compose.yml")
 			if err != nil {
 				row.State = "error: " + err.Error()
@@ -170,30 +171,6 @@ func instancerURL(cfg *config.Config) string {
 		return "https://instancer." + cfg.Event.Domain
 	}
 	return ""
-}
-
-func serviceURL(cfg *config.Config, c *challenge.Challenge) string {
-	if c.Manifest.Deploy == nil || cfg.Event.Domain == "" {
-		return ""
-	}
-	d := c.Manifest.Deploy
-	if d.Subdomain == "" {
-		return ""
-	}
-	scheme := "https"
-	if d.NoSSL {
-		scheme = "http"
-	}
-	if d.TCP {
-		if d.Port != nil {
-			return fmt.Sprintf("nc %s.%s %d", d.Subdomain, cfg.Event.Domain, *d.Port)
-		}
-		return ""
-	}
-	if d.Port != nil {
-		return fmt.Sprintf("%s://%s.%s:%d", scheme, d.Subdomain, cfg.Event.Domain, *d.Port)
-	}
-	return fmt.Sprintf("%s://%s.%s", scheme, d.Subdomain, cfg.Event.Domain)
 }
 
 // Render produces the human-readable table.

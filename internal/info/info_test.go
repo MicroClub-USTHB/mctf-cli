@@ -102,7 +102,7 @@ func TestBuild_ServiceProducesURLAndImage(t *testing.T) {
 	if v.Ingress.Mode != "service" {
 		t.Errorf("mode = %q", v.Ingress.Mode)
 	}
-	if v.Ingress.URL != "https://welcome.ctf.example.com:14000" {
+	if v.Ingress.URL != "http://welcome.ctf.example.com:14000" {
 		t.Errorf("url = %q", v.Ingress.URL)
 	}
 	if v.Build.Image != "ghcr.io/example/sample-event-misc-welcome:<sha>" {
@@ -135,7 +135,7 @@ func TestRender_ContainsKeyFields(t *testing.T) {
 		"Welcome",
 		"archetype",
 		"service",
-		"https://welcome.ctf.example.com:14000",
+		"http://welcome.ctf.example.com:14000",
 		"ghcr.io/example/sample-event-misc-welcome:<sha>",
 	} {
 		if !strings.Contains(out, want) {

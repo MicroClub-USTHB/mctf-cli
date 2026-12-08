@@ -22,6 +22,7 @@ import (
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/connection"
 )
 
 // Result is one challenge's solver outcome.
@@ -218,15 +219,9 @@ func envForChallenge(cfg *config.Config, c *challenge.Challenge) []string {
 		if d.Port != nil && *d.Port > 0 {
 			env = append(env, fmt.Sprintf("PORT=%d", *d.Port))
 		}
-		if !d.TCP && d.Subdomain != "" && domain != "" {
-			scheme := "https"
-			if d.NoSSL {
-				scheme = "http"
-			}
-			if d.Port != nil {
-				env = append(env, fmt.Sprintf("URL=%s://%s.%s:%d", scheme, d.Subdomain, domain, *d.Port))
-			} else {
-				env = append(env, fmt.Sprintf("URL=%s://%s.%s", scheme, d.Subdomain, domain))
+		if !d.TCP {
+			if u := connection.Info(cfg, c); u != "" {
+				env = append(env, "URL="+u)
 			}
 		}
 	case challenge.ArchetypeInstanced:

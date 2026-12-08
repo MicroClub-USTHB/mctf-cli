@@ -182,7 +182,7 @@ echo mctf{victory}
 	for _, want := range []string{
 		"HOST=envtest.ctf.example.com",
 		"PORT=14000",
-		"URL=https://envtest.ctf.example.com:14000",
+		"URL=http://envtest.ctf.example.com:14000", // published port: plain HTTP
 		"FLAG_PREFIX=mctf",
 	} {
 		if !strings.Contains(out, want) {
