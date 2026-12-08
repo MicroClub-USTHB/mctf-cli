@@ -63,8 +63,8 @@ func TestE2E_Pipeline(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		// Traefik binds these on the host; elsewhere (Docker Desktop)
 		// it binds them inside the docker VM instead.
-		requirePortFree(t, 80)
-		requirePortFree(t, 443)
+		requireNothingListening(t, 80)
+		requireNothingListening(t, 443)
 	}
 
 	tmp := t.TempDir()
@@ -300,6 +300,18 @@ func requireCompose(t *testing.T) {
 	t.Helper()
 	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
 		t.Skipf("docker compose plugin not available: %v", err)
+	}
+}
+
+// requireNothingListening fails when something already answers on a
+// port. Unlike requirePortFree it does not bind the port, which an
+// unprivileged test process may not do below 1024 (docker still can).
+func requireNothingListening(t *testing.T, port int) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatalf("port %d is in use; the Traefik ingress binds it on deploy", port)
 	}
 }
 
