@@ -73,7 +73,7 @@ Run `mctf --help` for the full command set, or see
 **Build & deploy**
 - `mctf build` — one image per deployable challenge, tagged `:<sha>` + `:latest`,
   with a post-build flag-leak scan.
-- `mctf deploy` / `down` in **three modes** — `docker` (compose + optional Traefik),
+- `mctf deploy` / `down` in **three modes** — `docker` (compose + optional Traefik HTTPS ingress, also in `ssh` mode),
   `ssh` (single VPS), `kubernetes` (manifests + `kubectl`).
 - **Immutable image-tag pinning** for deterministic deploys and `--rollback`.
 

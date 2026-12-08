@@ -91,8 +91,11 @@ Terraform outputs `ipv4` and `ipv6`. After `apply`, read the address with:
 terraform -chdir=.mctf/infra output ipv4
 ```
 
-Then set `deploy.ssh.host` to it and point the event DNS (`event.domain` and
-its challenge subdomains) at it.
+Then set `deploy.ssh.host` to it and point the event DNS at it: `event.domain`
+and a wildcard `*.<event.domain>` record, which the Traefik ingress
+(`deploy.docker.ingress: traefik`) serves on ports 80 and 443. Set
+`deploy.docker.acme_email` for Let's Encrypt certificates; they are issued
+once the records resolve to the server.
 
 ## Host isolation
 
