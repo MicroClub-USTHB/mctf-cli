@@ -3,6 +3,9 @@ log:
   level: INFO
 api:
   dashboard: false
+ping:
+  entryPoint: web
+  manualRouting: true
 entryPoints:
   web:
     address: ":80"

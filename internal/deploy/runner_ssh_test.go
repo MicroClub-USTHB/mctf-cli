@@ -454,3 +454,21 @@ func TestSSHRunner_RunSCPDryRun(t *testing.T) {
 		t.Fatalf("dry-run should shell-quote paths, got: %q", got)
 	}
 }
+
+// Remove must work when the project was never deployed, so it may not
+// depend on a remote directory, and it must keep volumes.
+func TestSSHRunner_Remove(t *testing.T) {
+	r := newTestSSHRunner()
+	r.KeyPath = ""
+	var got string
+	r.runSSHFn = func(_ context.Context, cmd string) error { got = cmd; return nil }
+	if err := r.Remove(context.Background(), "mctf-evt-ingress"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "label=com.docker.compose.project=mctf-evt-ingress") {
+		t.Errorf("not filtered by project: %s", got)
+	}
+	if strings.Contains(got, "cd ") || strings.Contains(got, "-v") {
+		t.Errorf("must not need a directory or drop volumes: %s", got)
+	}
+}

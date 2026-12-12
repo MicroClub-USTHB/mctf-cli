@@ -15,7 +15,7 @@ import (
 // Info returns the player-facing address of a challenge, or "" when it
 // has none (static challenges, or a missing domain, subdomain or port).
 //
-//   - instanced: instancer.url, else https://instancer.<domain>
+//   - instanced: the instancer's address (see InstancerURL)
 //   - TCP service: nc <subdomain>.<domain> <port>
 //   - HTTP service behind an ingress (Traefik in docker/ssh mode, or
 //     kubernetes): https://<subdomain>.<domain> (http:// when no_ssl)
@@ -27,13 +27,7 @@ func Info(cfg *config.Config, c *challenge.Challenge) string {
 	}
 	domain := strings.TrimSpace(cfg.Event.Domain)
 	if c.Archetype == challenge.ArchetypeInstanced {
-		if cfg.Instancer != nil && cfg.Instancer.URL != "" {
-			return cfg.Instancer.URL
-		}
-		if domain != "" {
-			return "https://instancer." + domain
-		}
-		return ""
+		return InstancerURL(cfg)
 	}
 	if c.Archetype != challenge.ArchetypeService {
 		return ""
@@ -63,6 +57,24 @@ func Info(cfg *config.Config, c *challenge.Challenge) string {
 		return ""
 	}
 	return fmt.Sprintf("http://%s:%d", host, port)
+}
+
+// InstancerURL is where players reach the instancer: instancer.url, else
+// https://instancer.<domain>. There is no default behind the Traefik
+// ingress: it answers for *.<domain> but has no route to the instancer,
+// so the default would be a 404.
+func InstancerURL(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	if cfg.Instancer != nil && cfg.Instancer.URL != "" {
+		return cfg.Instancer.URL
+	}
+	domain := strings.TrimSpace(cfg.Event.Domain)
+	if domain == "" || cfg.TraefikIngress() {
+		return ""
+	}
+	return "https://instancer." + domain
 }
 
 func routedByIngress(cfg *config.Config) bool {

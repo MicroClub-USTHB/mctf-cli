@@ -7,6 +7,10 @@ http:
       entryPoints: [web]
       middlewares: [mctf-https-redirect]
       service: noop@internal
+    mctf-ping:
+      rule: Host(`mctf-ingress.localhost`) && Path(`/ping`)
+      entryPoints: [web]
+      service: ping@internal
     mctf-sample-event-misc-welcome:
       rule: Host(`welcome.ctf.example.com`)
       service: mctf-sample-event-misc-welcome

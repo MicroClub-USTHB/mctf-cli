@@ -83,6 +83,7 @@ func TestE2E_Pipeline(t *testing.T) {
 	t.Cleanup(func() {
 		_ = exec.Command("docker", "compose", "-p", project, "down", "-v", "--remove-orphans").Run()
 		_ = exec.Command("docker", "compose", "-p", ingressProject, "down", "-v", "--remove-orphans").Run()
+		_ = exec.Command("docker", "volume", "rm", "-f", ingressProject+"_letsencrypt").Run()
 	})
 
 	mctf := func(t *testing.T, env []string, args ...string) string {
@@ -148,7 +149,11 @@ func TestE2E_Pipeline(t *testing.T) {
 			}
 		}},
 		{"down (all) stops the ingress", func(t *testing.T) {
-			mctf(t, nil, "down")
+			mctf(t, nil, "down", "--volumes")
+			// Certificates are rate-limited: --volumes must keep them.
+			if err := exec.Command("docker", "volume", "inspect", ingressProject+"_letsencrypt").Run(); err != nil {
+				t.Errorf("down --volumes removed the letsencrypt volume: %v", err)
+			}
 			out, err := exec.Command("docker", "ps", "-aq", "--filter", "label=com.docker.compose.project="+ingressProject).Output()
 			if err != nil {
 				t.Fatal(err)

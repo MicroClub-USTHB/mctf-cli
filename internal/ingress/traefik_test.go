@@ -91,6 +91,7 @@ func TestTraefikDynamic_SelfSignedByDefault(t *testing.T) {
 		"- url: http://127.0.0.1:10500",
 		"tls: {}",
 		"service: noop@internal",
+		"service: ping@internal",
 		"scheme: https",
 	} {
 		if !strings.Contains(got, want) {
@@ -141,7 +142,7 @@ func TestTraefikCompose_HostNetworkAndConfigDigest(t *testing.T) {
 	cfg := sampleCfg()
 	a := string(TraefikCompose(cfg, []byte("one")))
 	b := string(TraefikCompose(cfg, []byte("two")))
-	for _, want := range []string{"name: mctf-evt-ingress", "image: " + Image, "network_mode: host", "./dynamic:/etc/traefik/dynamic:ro"} {
+	for _, want := range []string{"name: mctf-evt-ingress", "image: " + Image, "network_mode: host", "healthcheck:", "Host: " + pingHost, "./dynamic:/etc/traefik/dynamic:ro"} {
 		if !strings.Contains(a, want) {
 			t.Errorf("compose missing %q\n%s", want, a)
 		}

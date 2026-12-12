@@ -127,7 +127,7 @@ func Run(ctx context.Context, cfg *config.Config, challs []*challenge.Challenge,
 			row.State = "static"
 		case challenge.ArchetypeInstanced:
 			row.State = "instanced"
-			row.URL = instancerURL(cfg)
+			row.URL = connection.InstancerURL(cfg)
 		case challenge.ArchetypeService:
 			row.Project = deploy.ProjectName(cfg, c)
 			row.URL = connection.Info(cfg, c)
@@ -161,16 +161,6 @@ func parseUptime(status string) string {
 		return body[:i]
 	}
 	return body
-}
-
-func instancerURL(cfg *config.Config) string {
-	if cfg.Instancer != nil && cfg.Instancer.URL != "" {
-		return cfg.Instancer.URL
-	}
-	if cfg.Event.Domain != "" {
-		return "https://instancer." + cfg.Event.Domain
-	}
-	return ""
 }
 
 // Render produces the human-readable table.

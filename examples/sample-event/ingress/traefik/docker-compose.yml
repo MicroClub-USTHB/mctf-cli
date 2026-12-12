@@ -10,8 +10,15 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    # With host networking a busy :80 or :443 only shows as Traefik
+    # exiting after start; the healthcheck lets deploy notice.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--header", "Host: mctf-ingress.localhost", "http://127.0.0.1/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
     labels:
-      mctf.static-config-sha256: "964101578f2c47f966c8ea8a77532a4102e59221e27782613c5cb7182b0a5865"
+      mctf.static-config-sha256: "93d446cca639259ed6d9eff90221eeba33ef08e79d7cbb2fca80a0e2f576d004"
     volumes:
       - ./traefik.yml:/etc/traefik/traefik.yml:ro
       - ./dynamic:/etc/traefik/dynamic:ro

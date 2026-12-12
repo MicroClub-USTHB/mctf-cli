@@ -225,10 +225,8 @@ func envForChallenge(cfg *config.Config, c *challenge.Challenge) []string {
 			}
 		}
 	case challenge.ArchetypeInstanced:
-		if cfg != nil && cfg.Instancer != nil && cfg.Instancer.URL != "" {
-			env = append(env, "INSTANCER_URL="+cfg.Instancer.URL)
-		} else if domain != "" {
-			env = append(env, "INSTANCER_URL=https://instancer."+domain)
+		if u := connection.InstancerURL(cfg); u != "" {
+			env = append(env, "INSTANCER_URL="+u)
 		}
 	}
 	return env

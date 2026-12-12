@@ -45,6 +45,8 @@ func TestInfo(t *testing.T) {
 		{"tcp no port", cfg("docker", "none"), service(challenge.DeployBlock{Subdomain: "pwn1", TCP: true}), ""},
 		{"no subdomain", cfg("docker", "traefik"), service(challenge.DeployBlock{Port: port(10500)}), ""},
 		{"instanced from domain", cfg("docker", "none"), instanced, "https://instancer.ctf.example"},
+		// Traefik answers for *.<domain> without a route to the instancer.
+		{"instanced, no default behind traefik", cfg("docker", "traefik"), instanced, ""},
 		{"instanced explicit url", &config.Config{Instancer: &config.Instancer{URL: "https://inst.example"}}, instanced, "https://inst.example"},
 	}
 	for _, tc := range cases {

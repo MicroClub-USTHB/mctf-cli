@@ -44,7 +44,7 @@ state: visible                         # "hidden" if force_hidden=true
 - **static** — `null`.
 - **service** + `tcp: false` — `https://<subdomain>.<event-domain>` (or `http://` when `noSsl: true`).
 - **service** + `tcp: true` — `<event-domain>:<port>`.
-- **instanced** (any) — the instancer endpoint URL, configured at `mctf.config.yml::instancer.url`. The instancer issues team-specific URLs/ports at spawn time; CTFd just shows the entry point.
+- **instanced** (any) — the instancer endpoint URL, configured at `mctf.config.yml::instancer.url`. The instancer issues team-specific URLs/ports at spawn time; CTFd just shows the entry point. Without `instancer.url` it defaults to `https://instancer.<event-domain>`, except behind the Traefik ingress, which has no route for that host: there it is `null`, so set `instancer.url`.
 
 ### Mapping rules from author manifest
 
@@ -141,13 +141,15 @@ Same data as the CSV, but as a structured JSON document. Generated alongside CSV
 
 ## 5. Ingress — `ingress/traefik/`
 
-When `deploy.docker.ingress: traefik` and `deploy.mode` is `docker` or `ssh`, the CLI generates a Traefik ingress, and `mctf deploy` runs it as the compose project `mctf-<event>-ingress` after the challenges (`mctf down` with no filter stops it).
+When `deploy.docker.ingress: traefik` and `deploy.mode` is `docker` or `ssh`, the CLI generates a Traefik ingress, and `mctf deploy` runs it as the compose project `mctf-<event>-ingress` after the challenges. The deploy waits for Traefik's healthcheck, so it fails when port 80 or 443 is already taken. A bad ingress config fails before any challenge is started.
+
+`mctf down` with no filter stops the ingress, and so does a deploy after `ingress` is turned off. The Let's Encrypt volume is always kept, even with `--volumes`, because reissuing certificates runs into rate limits; remove it with `docker volume rm mctf-<event>-ingress_letsencrypt`. `mctf deploy --rollback` runs the ingress from `.mctf/ingress/traefik/`.
 
 - `traefik.yml` — static config: entry points `:80` and `:443`, the file provider, and a Let's Encrypt resolver (HTTP-01) when `deploy.docker.acme_email` is set. Without it Traefik serves a self-signed certificate. The dashboard is off.
 - `dynamic/dynamic.yml` — one router per HTTP service, `Host(<subdomain>.<domain>)` on `:443` (`:80` for `no_ssl`), forwarding to `http://127.0.0.1:<deploy.port>`; plus a catch-all that redirects other `:80` requests to https. Traefik hot-reloads this file, so a redeploy updates routes without restarting it.
 - `docker-compose.yml` — the pinned Traefik container with `network_mode: host`. It carries a digest of `traefik.yml`, so a changed static config recreates it.
 
-Traefik reaches each challenge on its published host port, never through a shared docker network: every challenge keeps its own compose network, so challenges cannot reach each other. TCP challenges are not routed (`nc` sends no SNI, so a shared port cannot tell them apart): players connect to their published port. Instanced challenges are reached through the instancer.
+Traefik reaches each challenge on its published host port, never through a shared docker network: every challenge keeps its own compose network, so challenges cannot reach each other. TCP challenges are not routed (`nc` sends no SNI, so a shared port cannot tell them apart): players connect to their published port. Instanced challenges are reached through the instancer, which Traefik does not route: host it on another server and give it its own DNS record.
 
 Requirements: `event.domain`, and for each HTTP service `deploy.subdomain` and `deploy.port`. Point `*.<event.domain>` at the server; ports 80 and 443 must be free there.
 

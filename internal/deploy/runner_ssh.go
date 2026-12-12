@@ -95,6 +95,18 @@ func (r *SSHRunner) Down(ctx context.Context, u Unit, volumes bool) error {
 	return nil
 }
 
+// Remove force-removes the project's containers on the remote host, if
+// it has any. It does not depend on the project's remote directory.
+func (r *SSHRunner) Remove(ctx context.Context, project string) error {
+	if err := r.validate(); err != nil {
+		return fmt.Errorf("%s: %w", project, err)
+	}
+	if err := r.runSSH(ctx, removeScript(project)); err != nil {
+		return fmt.Errorf("%s: remove remote containers: %w", project, err)
+	}
+	return nil
+}
+
 func (r *SSHRunner) remoteProjectDir(u Unit) string {
 	return filepath.ToSlash(filepath.Join(r.RemoteRoot, u.ProjectName))
 }
