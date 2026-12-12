@@ -60,6 +60,17 @@ func TestSSHRunner_RemoteChallengeDir(t *testing.T) {
 	}
 }
 
+// scp -r lands a folder under its own name, so the ingress unit (whose
+// folder is ingress/traefik) must run from .../traefik, not .../challenge.
+func TestSSHRunner_RemoteDirFollowsFolderName(t *testing.T) {
+	r := newTestSSHRunner()
+	u := Unit{ProjectName: "mctf-sample-event-ingress", Cwd: "/local/ingress/traefik", ComposeFile: "/local/ingress/traefik/docker-compose.yml"}
+	want := "cd '/opt/mctf/mctf-sample-event-ingress/traefik' && docker compose -p mctf-sample-event-ingress -f docker-compose.yml up -d --wait"
+	if got := r.remoteComposeCommand(u, "up", false); got != want {
+		t.Fatalf("remoteComposeCommand = %q, want %q", got, want)
+	}
+}
+
 func TestSSHRunner_RemoteComposeCommandUp(t *testing.T) {
 	r := newTestSSHRunner()
 	u := newTestUnit()
@@ -441,5 +452,23 @@ func TestSSHRunner_RunSCPDryRun(t *testing.T) {
 	}
 	if !strings.Contains(got, "'/local/challenge'") {
 		t.Fatalf("dry-run should shell-quote paths, got: %q", got)
+	}
+}
+
+// Remove must work when the project was never deployed, so it may not
+// depend on a remote directory, and it must keep volumes.
+func TestSSHRunner_Remove(t *testing.T) {
+	r := newTestSSHRunner()
+	r.KeyPath = ""
+	var got string
+	r.runSSHFn = func(_ context.Context, cmd string) error { got = cmd; return nil }
+	if err := r.Remove(context.Background(), "mctf-evt-ingress"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "label=com.docker.compose.project=mctf-evt-ingress") {
+		t.Errorf("not filtered by project: %s", got)
+	}
+	if strings.Contains(got, "cd ") || strings.Contains(got, "-v") {
+		t.Errorf("must not need a directory or drop volumes: %s", got)
 	}
 }

@@ -107,10 +107,33 @@ type Deploy struct {
 	Kubernetes *KubernetesDeploy `json:"kubernetes,omitempty"`
 }
 
-// DockerDeploy is the docker-compose deploy mode.
+// DockerDeploy is the docker-compose deploy mode. Its ingress settings
+// also apply to deploy.mode: ssh, which runs the same compose projects
+// on a remote host.
 type DockerDeploy struct {
+	// Network is unused: challenges keep their own compose networks so
+	// they cannot reach each other. Kept so existing configs still load.
 	Network string `json:"network,omitempty"`
+	// Ingress is "traefik" to route https://<subdomain>.<domain> to each
+	// HTTP service, or "none" (the default) for direct host ports only.
 	Ingress string `json:"ingress,omitempty"`
+	// ACMEEmail, when set, makes Traefik obtain Let's Encrypt
+	// certificates (HTTP-01). Without it Traefik serves a self-signed
+	// certificate.
+	ACMEEmail string `json:"acme_email,omitempty"`
+}
+
+// TraefikIngress reports whether challenges are routed through the
+// mctf-managed Traefik: docker or ssh mode with deploy.docker.ingress
+// set to traefik.
+func (c *Config) TraefikIngress() bool {
+	if c == nil || c.Deploy == nil || c.Deploy.Docker == nil {
+		return false
+	}
+	if c.Deploy.Mode != "docker" && c.Deploy.Mode != "ssh" {
+		return false
+	}
+	return c.Deploy.Docker.Ingress == "traefik"
 }
 
 // SSHDeploy is remote single-host deploy via ssh+scp.

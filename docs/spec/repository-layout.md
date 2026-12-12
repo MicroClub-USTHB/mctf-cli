@@ -33,8 +33,9 @@ my-event/                              # the event repo
 │   └── challenge_name/                # `mctf init challenge` copies this
 ├── ingress/                           # AUTO-GENERATED routing config
 │   └── traefik/
-│       ├── traefik.yml
-│       └── dynamic/{http-routers,http-services,tcp-routers,tcp-services,middlewares,tls}.yml
+│       ├── traefik.yml                # static config (entry points, ACME)
+│       ├── docker-compose.yml         # the Traefik container `mctf deploy` runs
+│       └── dynamic/dynamic.yml        # one router per HTTP service
 ├── monitoring/                        # AUTO-GENERATED monitoring scrape targets
 │   └── prometheus.yml
 ├── infra/                             # OPTIONAL — terraform modules (`mctf init --infra`)
@@ -56,7 +57,7 @@ The single most important rule:
   - `challenges/<cat>/<name>/instance.toml` — instancer config (only when applicable)
   - `challenges/challenges.csv` — event tracking sheet
   - `challenges/index.json` — machine-parseable manifest
-  - `ingress/traefik/dynamic/*.yml` — routing rules
+  - `ingress/traefik/` — Traefik config and compose project (routing rules in `dynamic/dynamic.yml`)
   - `monitoring/prometheus.yml` — Prometheus scrape config for instanced challenges
 
 Both the author files and the derived files are **committed**. Reviewers see exactly what will be deployed; CI re-runs `mctf generate` on every push and fails if the committed derived files diverge from regenerated ones.

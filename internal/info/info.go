@@ -17,6 +17,7 @@ import (
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/connection"
 )
 
 // View is the structured view of one challenge — both consumed by the
@@ -118,58 +119,35 @@ func deriveIngress(cfg *config.Config, c *challenge.Challenge) *Ingress {
 		return nil
 	}
 	d := c.Manifest.Deploy
-	domain := strings.TrimSpace(cfg.Event.Domain)
-	ing := &Ingress{Subdomain: d.Subdomain, Protocol: ingressProtocol(d.TCP, d.NoSSL)}
+	ing := &Ingress{Subdomain: d.Subdomain}
 	switch c.Archetype {
 	case challenge.ArchetypeService:
 		if d.Port != nil {
 			ing.Port = *d.Port
 		}
 		ing.Mode = "service"
-		ing.URL = serviceURL(domain, d, ing.Port)
 	case challenge.ArchetypeInstanced:
 		ing.Mode = "instanced"
 		if d.InternalPort != nil {
 			ing.InternalPort = *d.InternalPort
 		}
-		if cfg.Instancer != nil && cfg.Instancer.URL != "" {
-			ing.URL = cfg.Instancer.URL
-		} else if domain != "" {
-			ing.URL = "https://instancer." + domain
-		}
 	}
+	ing.URL = connection.Info(cfg, c)
+	ing.Protocol = ingressProtocol(d.TCP, ing.URL)
 	return ing
 }
 
-func ingressProtocol(tcp, noSSL bool) string {
+// ingressProtocol is what players speak to the challenge: tcp, or the
+// scheme of its connection URL.
+func ingressProtocol(tcp bool, url string) string {
 	switch {
 	case tcp:
 		return "tcp"
-	case noSSL:
-		return "http"
-	default:
+	case strings.HasPrefix(url, "https://"):
 		return "https"
+	default:
+		return "http"
 	}
-}
-
-func serviceURL(domain string, d *challenge.DeployBlock, port int) string {
-	if domain == "" || d.Subdomain == "" {
-		return ""
-	}
-	scheme := "https"
-	if d.NoSSL {
-		scheme = "http"
-	}
-	if d.TCP {
-		if port == 0 {
-			return ""
-		}
-		return fmt.Sprintf("nc %s.%s %d", d.Subdomain, domain, port)
-	}
-	if port != 0 {
-		return fmt.Sprintf("%s://%s.%s:%d", scheme, d.Subdomain, domain, port)
-	}
-	return fmt.Sprintf("%s://%s.%s", scheme, d.Subdomain, domain)
 }
 
 func inventoryFiles(c *challenge.Challenge) Files {

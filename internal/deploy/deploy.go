@@ -30,6 +30,9 @@ type Unit struct {
 	// Resources are the manifest's deploy.resources, applied by
 	// TranslateCompose as compose cpus / mem_limit / pids_limit.
 	Resources *challenge.Resources
+	// Wait makes a local `up` block until the services are healthy (the
+	// ssh runner always does).
+	Wait bool
 }
 
 // Options narrow or alter the plan.
@@ -121,7 +124,11 @@ func envForUnit(c *challenge.Challenge) map[string]string {
 // UpArgs renders the docker CLI args for `docker compose up -d`.
 // Pure function so tests can pin the command shape.
 func UpArgs(u Unit) []string {
-	return []string{"compose", "-p", u.ProjectName, "-f", u.ComposeFile, "up", "-d"}
+	args := []string{"compose", "-p", u.ProjectName, "-f", u.ComposeFile, "up", "-d"}
+	if u.Wait {
+		args = append(args, "--wait")
+	}
+	return args
 }
 
 // DownArgs renders the docker CLI args for `docker compose down`.
@@ -138,6 +145,21 @@ func DownArgs(u Unit, volumes bool) []string {
 type Runner interface {
 	Up(ctx context.Context, u Unit) error
 	Down(ctx context.Context, u Unit, volumes bool) error
+	// Remove force-removes a compose project's containers by project
+	// name. It needs no compose file, keeps volumes, and does nothing
+	// when the project has no containers.
+	Remove(ctx context.Context, project string) error
+}
+
+// projectFilter selects a compose project's containers in `docker ps`.
+func projectFilter(project string) string {
+	return "label=com.docker.compose.project=" + project
+}
+
+// removeScript is the shell form of Remove.
+func removeScript(project string) string {
+	return "ids=$(docker ps -aq --filter " + shellQuote(projectFilter(project)) +
+		") && { [ -z \"$ids\" ] || docker rm -f $ids; }"
 }
 
 // ApplyUp calls Up on each Unit in order.

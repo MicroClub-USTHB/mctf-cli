@@ -24,7 +24,7 @@ Download a binary, `.deb` or `.rpm` for Linux, macOS or Windows from the
 [releases page](https://github.com/MicroClub-USTHB/mctf-cli/releases), or:
 
 ```sh
-# Go (1.27.4+)
+# Go (1.27.5+)
 go install github.com/MicroClub-USTHB/mctf-cli/cmd/mctf@latest
 
 # Docker (linux/amd64)
@@ -38,7 +38,7 @@ macOS binaries are not notarized: if Gatekeeper blocks `mctf`, run
 
 ```sh
 git clone https://github.com/MicroClub-USTHB/mctf-cli.git
-cd mctf-cli && make build   # produces ./mctf   (needs Go 1.27.4+ and make)
+cd mctf-cli && make build   # produces ./mctf   (needs Go 1.27.5+ and make)
 ```
 
 ## Quick start
@@ -73,7 +73,7 @@ Run `mctf --help` for the full command set, or see
 **Build & deploy**
 - `mctf build` — one image per deployable challenge, tagged `:<sha>` + `:latest`,
   with a post-build flag-leak scan.
-- `mctf deploy` / `down` in **three modes** — `docker` (compose + optional Traefik),
+- `mctf deploy` / `down` in **three modes** — `docker` (compose + optional Traefik HTTPS ingress, also in `ssh` mode),
   `ssh` (single VPS), `kubernetes` (manifests + `kubectl`).
 - **Immutable image-tag pinning** for deterministic deploys and `--rollback`.
 

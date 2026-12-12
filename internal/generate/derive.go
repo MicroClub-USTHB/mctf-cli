@@ -1,13 +1,13 @@
 package generate
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/connection"
 )
 
 // resolvedScoring is the effective scoring config for one challenge.
@@ -47,44 +47,13 @@ func resolveScoring(cfg *config.Config, perChall *challenge.Scoring) resolvedSco
 	return r
 }
 
-// connectionInfo computes the URL/host:port shown to players.
-//
-// Static -> nil; instanced -> the instancer's public URL; service+http
-// -> https://<subdomain>.<domain>; service+tcp -> <domain>:<port>.
+// connectionInfo is the address shown to players (see connection.Info);
+// nil for static challenges.
 func connectionInfo(cfg *config.Config, c *challenge.Challenge) *string {
 	if challenge.DeriveArchetype(c.Manifest) == challenge.ArchetypeStatic {
 		return nil
 	}
-	if c.Archetype == challenge.ArchetypeInstanced {
-		if cfg != nil && cfg.Instancer != nil && cfg.Instancer.URL != "" {
-			s := cfg.Instancer.URL
-			return &s
-		}
-		s := ""
-		return &s
-	}
-	// service archetype
-	dep := c.Manifest.Deploy
-	domain := ""
-	if cfg != nil {
-		domain = cfg.Event.Domain
-	}
-	if dep == nil {
-		return nil
-	}
-	if dep.TCP {
-		port := 0
-		if dep.Port != nil {
-			port = *dep.Port
-		}
-		s := fmt.Sprintf("%s:%d", domain, port)
-		return &s
-	}
-	scheme := "https"
-	if dep.NoSSL {
-		scheme = "http"
-	}
-	s := fmt.Sprintf("%s://%s.%s", scheme, dep.Subdomain, domain)
+	s := connection.Info(cfg, c)
 	return &s
 }
 

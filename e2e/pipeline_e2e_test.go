@@ -1,7 +1,7 @@
 //go:build e2e
 
 // End-to-end pipeline test: validate → generate --check → build → deploy
-// → solve → down, driven through the real mctf binary against a copy of
+// → solve → ingress → down, driven through the real mctf binary against a copy of
 // examples/sample-event and a real docker daemon.
 //
 // Run with:
@@ -20,14 +20,19 @@ package e2e
 
 import (
 	"bytes"
+	"context"
+	"crypto/tls"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -41,6 +46,11 @@ const (
 	// <registry.url>/<event.slug>-<cat>-<slug>.
 	project   = "mctf-sample-event-" + category + "-" + slug
 	imageRepo = "ghcr.io/example/sample-event-" + category + "-" + slug
+
+	// The sample event sets deploy.docker.ingress: traefik, so deploy
+	// also runs this compose project, routing https://<subdomain>.<domain>.
+	ingressProject = "mctf-sample-event-ingress"
+	welcomeHost    = "welcome.ctf.example.com"
 )
 
 func TestE2E_Pipeline(t *testing.T) {
@@ -50,6 +60,12 @@ func TestE2E_Pipeline(t *testing.T) {
 	requireDockerDaemon(t)
 	requireCompose(t)
 	requirePortFree(t, hostPort)
+	if runtime.GOOS == "linux" {
+		// Traefik binds these on the host; elsewhere (Docker Desktop)
+		// it binds them inside the docker VM instead.
+		requireNothingListening(t, 80)
+		requireNothingListening(t, 443)
+	}
 
 	tmp := t.TempDir()
 	bin := buildMCTF(t, tmp)
@@ -66,6 +82,8 @@ func TestE2E_Pipeline(t *testing.T) {
 	})
 	t.Cleanup(func() {
 		_ = exec.Command("docker", "compose", "-p", project, "down", "-v", "--remove-orphans").Run()
+		_ = exec.Command("docker", "compose", "-p", ingressProject, "down", "-v", "--remove-orphans").Run()
+		_ = exec.Command("docker", "volume", "rm", "-f", ingressProject+"_letsencrypt").Run()
 	})
 
 	mctf := func(t *testing.T, env []string, args ...string) string {
@@ -112,6 +130,15 @@ func TestE2E_Pipeline(t *testing.T) {
 				t.Fatalf("solver output does not contain the flag:\n%s", out)
 			}
 		}},
+		{"ingress", func(t *testing.T) {
+			if runtime.GOOS != "linux" {
+				t.Skip("Traefik uses host networking; only a Linux host exposes it on 127.0.0.1")
+			}
+			body := httpsViaIngress(t, welcomeHost)
+			if !strings.Contains(body, "Welcome") {
+				t.Fatalf("https://%s through Traefik did not serve the challenge:\n%s", welcomeHost, body)
+			}
+		}},
 		{"down", func(t *testing.T) {
 			mctf(t, nil, "down", "--category", category, "--slug", slug)
 			if ids := composeResources(t, "ps", "-a", "-q"); len(ids) > 0 {
@@ -119,6 +146,20 @@ func TestE2E_Pipeline(t *testing.T) {
 			}
 			if ids := composeResources(t, "network", "ls", "-q"); len(ids) > 0 {
 				t.Fatalf("networks left behind after down: %v", ids)
+			}
+		}},
+		{"down (all) stops the ingress", func(t *testing.T) {
+			mctf(t, nil, "down", "--volumes")
+			// Certificates are rate-limited: --volumes must keep them.
+			if err := exec.Command("docker", "volume", "inspect", ingressProject+"_letsencrypt").Run(); err != nil {
+				t.Errorf("down --volumes removed the letsencrypt volume: %v", err)
+			}
+			out, err := exec.Command("docker", "ps", "-aq", "--filter", "label=com.docker.compose.project="+ingressProject).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ids := strings.Fields(string(out)); len(ids) > 0 {
+				t.Fatalf("ingress containers left behind after a full down: %v", ids)
 			}
 		}},
 	}
@@ -129,6 +170,39 @@ func TestE2E_Pipeline(t *testing.T) {
 			t.FailNow()
 		}
 	}
+}
+
+// httpsViaIngress fetches https://<host>/ from Traefik on 127.0.0.1:443,
+// retrying while Traefik starts. The certificate is self-signed (no
+// acme_email in the sample event), so it is not verified.
+func httpsViaIngress(t *testing.T, host string) string {
+	t.Helper()
+	client := &http.Client{
+		Timeout: 3 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{ServerName: host, InsecureSkipVerify: true}, //nolint:gosec // self-signed test cert
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, "127.0.0.1:443")
+			},
+		},
+	}
+	var lastErr error
+	for i := 0; i < 30; i++ {
+		resp, err := client.Get("https://" + host + "/")
+		if err == nil {
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return string(body)
+			}
+			lastErr = fmt.Errorf("status %d", resp.StatusCode)
+		} else {
+			lastErr = err
+		}
+		time.Sleep(time.Second)
+	}
+	t.Fatalf("https://%s through Traefik never answered 200: %v", host, lastErr)
+	return ""
 }
 
 // composeResources lists docker objects (containers or networks) that
@@ -231,6 +305,18 @@ func requireCompose(t *testing.T) {
 	t.Helper()
 	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
 		t.Skipf("docker compose plugin not available: %v", err)
+	}
+}
+
+// requireNothingListening fails when something already answers on a
+// port. Unlike requirePortFree it does not bind the port, which an
+// unprivileged test process may not do below 1024 (docker still can).
+func requireNothingListening(t *testing.T, port int) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatalf("port %d is in use; the Traefik ingress binds it on deploy", port)
 	}
 }
 

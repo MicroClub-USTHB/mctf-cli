@@ -56,7 +56,7 @@ the repo and host.
 | `generate` | Pure `Plan()` → derived files (CTFd manifest, `instance.toml`, CSV, `index.json`, ingress, Prometheus scrape config). `Apply()`/`Diff()` for write vs `--check`. |
 | `build` | Plan + run `docker build` per deployable challenge; tag `:<sha>` + `:latest`; optional push + leak scan. |
 | `deploy` | Plan + run per-challenge `docker compose` (or kubectl) — `docker`/`ssh`/`kubernetes` modes; immutable image-tag pinning; rollback. |
-| `ingress` | Traefik routing config (opt-in, docker mode). |
+| `ingress` | Traefik ingress (opt-in, docker and ssh mode): config plus the compose project `mctf deploy` runs. |
 | `kubernetes` | K8s Deployment/Service/Ingress manifests + `kubectl apply` lifecycle. |
 | `instancer` | Per-team instances: on-disk store, lifecycle, docker runner, daemon, reaper; **plus an API client** for the remote Python instancer. |
 | `monitoring` | Render + run the Prometheus + Grafana + cAdvisor stack. |
@@ -93,7 +93,7 @@ Derived from the manifest by `challenge.DeriveArchetype`:
 
 `deploy`/`down` select a runtime via `deploy.mode` or `--mode`:
 
-- **docker** (default) — local `docker compose`; Traefik ingress opt-in.
+- **docker** (default) — local `docker compose`; Traefik ingress opt-in (also in ssh mode).
 - **ssh** — scp the compose tree to a VPS and run compose over SSH.
 - **kubernetes** — generate manifests and `kubectl apply`.
 

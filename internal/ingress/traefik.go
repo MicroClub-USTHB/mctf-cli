@@ -1,312 +1,232 @@
-// Package ingress generates routing config for the deploy mode's
-// chosen ingress (Traefik in v0).
+// Package ingress generates the Traefik ingress that `mctf deploy` runs
+// in docker and ssh mode.
+//
+// Traefik runs with host networking and routes each HTTP service's
+// https://<subdomain>.<domain> to the service's published host port on
+// 127.0.0.1. Routing through the host port, not a shared docker network,
+// keeps every challenge on its own compose network, so challenges cannot
+// reach each other.
+//
+// TCP challenges are not routed: plain-TCP clients such as nc send no
+// SNI, so Traefik cannot tell them apart on a shared port. Players reach
+// them on their published port directly.
 //
 // Output is byte-deterministic so `mctf generate --check` covers it.
-// Only service-archetype, deployable challenges produce ingress
-// entries; instanced challenges are handled by the instancer at game
-// time, not by the event-deploy ingress.
 package ingress
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
-
-	"sigs.k8s.io/yaml"
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
 )
 
-// composeShape mirrors the docker-compose subset we need. Re-defined
-// here to avoid a dependency on internal/validate.
-type composeShape struct {
-	Services map[string]composeService `json:"services"`
-}
+// Image is the pinned Traefik image the ingress runs.
+const Image = "traefik:v3.3.7"
 
-type composeService struct {
-	ContainerName string `json:"container_name"`
-	Build         any    `json:"build"`
-	Ports         []any  `json:"ports"`
-	Image         string `json:"image"`
-}
+// Dir is the ingress directory, relative to the event root.
+var Dir = filepath.Join("ingress", "traefik")
 
-// Entry describes one resolved ingress entry. Pure data — used by both
-// the YAML emitter and tests.
+// Entry is one routed HTTP service.
 type Entry struct {
 	Challenge string // <category>/<slug>
-	Name      string // traefik router/service id (mctf-<event>-<cat>-<slug>)
-	HostRule  string // Host(`<sub>.<domain>`) or HostSNI(`<sub>.<domain>`)
-	TCP       bool
-	NoSSL     bool
-	Subdomain string
-	Domain    string
-	Backend   string // host:port (or http://host:port for HTTP)
-	EntryPt   string // websecure | web | tcp
+	Name      string // router/service id: mctf-<event>-<cat>-<slug>
+	Host      string // <subdomain>.<domain>
+	NoSSL     bool   // route on :80 instead of :443
+	Backend   string // http://127.0.0.1:<deploy.port>
 }
 
-// PlanEntries walks deployable, service-archetype challenges and emits
-// the Traefik routing entries for them. Instanced challenges are
-// skipped — they are routed by the instancer.
+// PlanEntries returns the routed entries for the deployable HTTP
+// service challenges, sorted by name. Instanced challenges are routed by
+// the instancer and TCP challenges are reached on their own port.
 func PlanEntries(cfg *config.Config, challs []*challenge.Challenge) ([]Entry, error) {
+	domain := strings.TrimSpace(cfg.Event.Domain)
 	var out []Entry
-	domain := cfg.Event.Domain
 	for _, c := range challs {
-		if c.Archetype != challenge.ArchetypeService {
-			continue
-		}
-		if c.Manifest.Deploy == nil {
+		if c.Archetype != challenge.ArchetypeService || !c.Manifest.Challenge.NeedDeploy {
 			continue
 		}
 		d := c.Manifest.Deploy
+		if d == nil || d.TCP {
+			continue
+		}
+		id := c.CategoryDir + "/" + c.Slug
+		if domain == "" {
+			return nil, fmt.Errorf("%s: event.domain is required for ingress", id)
+		}
 		if d.Subdomain == "" {
-			return nil, fmt.Errorf("%s/%s: deploy.subdomain is required for ingress generation", c.CategoryDir, c.Slug)
+			return nil, fmt.Errorf("%s: deploy.subdomain is required for ingress generation", id)
 		}
-
-		project := projectName(cfg, c)
-		// Traefik connects to the container's listening port (inside
-		// the docker network), which is internal_port. The host port
-		// is irrelevant for in-network routing.
-		if d.InternalPort == nil || *d.InternalPort == 0 {
-			return nil, fmt.Errorf("%s/%s: deploy.internal_port is required for ingress (the container's listening port)", c.CategoryDir, c.Slug)
+		if d.Port == nil || *d.Port == 0 {
+			return nil, fmt.Errorf("%s: deploy.port is required for ingress (Traefik routes to the published host port)", id)
 		}
-		port := *d.InternalPort
-
-		container, err := targetContainer(project, filepath.Join(c.ChallengeDir, "docker-compose.yml"), port)
-		if err != nil {
-			return nil, fmt.Errorf("%s/%s: %w", c.CategoryDir, c.Slug, err)
-		}
-
-		entry := Entry{
-			Challenge: c.CategoryDir + "/" + c.Slug,
-			Name:      fmt.Sprintf("mctf-%s-%s-%s", cfg.Event.Slug, c.CategoryDir, c.Slug),
-			Subdomain: d.Subdomain,
-			Domain:    domain,
-			TCP:       d.TCP,
+		out = append(out, Entry{
+			Challenge: id,
+			Name:      strings.ToLower(fmt.Sprintf("mctf-%s-%s-%s", cfg.Event.Slug, c.CategoryDir, c.Slug)),
+			Host:      d.Subdomain + "." + domain,
 			NoSSL:     d.NoSSL,
-		}
-		host := d.Subdomain + "." + domain
-		if d.TCP {
-			entry.HostRule = "HostSNI(`" + host + "`)"
-			entry.Backend = fmt.Sprintf("%s:%d", container, port)
-			entry.EntryPt = "tcp"
-		} else {
-			entry.HostRule = "Host(`" + host + "`)"
-			scheme := "http"
-			entry.Backend = fmt.Sprintf("%s://%s:%d", scheme, container, port)
-			entry.EntryPt = "websecure"
-			if d.NoSSL {
-				entry.EntryPt = "web"
-			}
-		}
-		out = append(out, entry)
+			Backend:   fmt.Sprintf("http://127.0.0.1:%d", *d.Port),
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
-// TraefikDynamic renders the Traefik file-provider dynamic config.
-//
-// Layout: top-level `http` and `tcp` sections, each with `routers` and
-// `services`. Keys are sorted; field order is fixed; no timestamps.
-func TraefikDynamic(entries []Entry) []byte {
-	var http, tcp []Entry
-	for _, e := range entries {
-		if e.TCP {
-			tcp = append(tcp, e)
-		} else {
-			http = append(http, e)
-		}
-	}
-	sort.Slice(http, func(i, j int) bool { return http[i].Name < http[j].Name })
-	sort.Slice(tcp, func(i, j int) bool { return tcp[i].Name < tcp[j].Name })
+// certResolver is the ACME resolver name used when acme_email is set.
+const certResolver = "letsencrypt"
 
+func acmeEmail(cfg *config.Config) string {
+	if cfg.Deploy == nil || cfg.Deploy.Docker == nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.Deploy.Docker.ACMEEmail)
+}
+
+// pingHost is the Host the container healthcheck sends. Routing the ping
+// by host keeps /ping free for challenges served on :80.
+const pingHost = "mctf-ingress.localhost"
+
+// TraefikDynamic renders the file-provider routing config: one router
+// and service per entry, plus a lowest-priority catch-all on :80 that
+// redirects to https (routers for no_ssl services match first).
+func TraefikDynamic(cfg *config.Config, entries []Entry) []byte {
+	acme := acmeEmail(cfg) != ""
 	var b bytes.Buffer
 	b.WriteString("# Auto-generated by MCTF (do not edit this file directly)\n")
-	if len(http) > 0 {
-		b.WriteString("http:\n")
-		b.WriteString("  routers:\n")
-		for _, e := range http {
-			fmt.Fprintf(&b, "    %s:\n", e.Name)
-			fmt.Fprintf(&b, "      rule: %s\n", e.HostRule)
-			fmt.Fprintf(&b, "      service: %s\n", e.Name)
-			fmt.Fprintf(&b, "      entryPoints: [%s]\n", e.EntryPt)
-			if !e.NoSSL {
-				b.WriteString("      tls: {}\n")
-			}
+	b.WriteString("http:\n")
+	b.WriteString("  routers:\n")
+	b.WriteString("    mctf-https-redirect:\n")
+	b.WriteString("      rule: HostRegexp(`.+`)\n")
+	b.WriteString("      priority: 1\n")
+	b.WriteString("      entryPoints: [web]\n")
+	b.WriteString("      middlewares: [mctf-https-redirect]\n")
+	b.WriteString("      service: noop@internal\n")
+	b.WriteString("    mctf-ping:\n")
+	fmt.Fprintf(&b, "      rule: Host(`%s`) && Path(`/ping`)\n", pingHost)
+	b.WriteString("      entryPoints: [web]\n")
+	b.WriteString("      service: ping@internal\n")
+	for _, e := range entries {
+		fmt.Fprintf(&b, "    %s:\n", e.Name)
+		fmt.Fprintf(&b, "      rule: Host(`%s`)\n", e.Host)
+		fmt.Fprintf(&b, "      service: %s\n", e.Name)
+		if e.NoSSL {
+			b.WriteString("      entryPoints: [web]\n")
+			continue
 		}
-		b.WriteString("  services:\n")
-		for _, e := range http {
-			fmt.Fprintf(&b, "    %s:\n", e.Name)
-			fmt.Fprintf(&b, "      loadBalancer:\n")
-			fmt.Fprintf(&b, "        servers:\n")
-			fmt.Fprintf(&b, "          - url: %s\n", e.Backend)
+		b.WriteString("      entryPoints: [websecure]\n")
+		if acme {
+			fmt.Fprintf(&b, "      tls:\n        certResolver: %s\n", certResolver)
+		} else {
+			b.WriteString("      tls: {}\n")
 		}
 	}
-	if len(tcp) > 0 {
-		b.WriteString("tcp:\n")
-		b.WriteString("  routers:\n")
-		for _, e := range tcp {
-			fmt.Fprintf(&b, "    %s:\n", e.Name)
-			fmt.Fprintf(&b, "      rule: %s\n", e.HostRule)
-			fmt.Fprintf(&b, "      service: %s\n", e.Name)
-			fmt.Fprintf(&b, "      entryPoints: [%s]\n", e.EntryPt)
-			if !e.NoSSL {
-				b.WriteString("      tls:\n        passthrough: true\n")
-			}
-		}
+	b.WriteString("  middlewares:\n")
+	b.WriteString("    mctf-https-redirect:\n")
+	b.WriteString("      redirectScheme:\n")
+	b.WriteString("        scheme: https\n")
+	b.WriteString("        permanent: true\n")
+	if len(entries) > 0 {
 		b.WriteString("  services:\n")
-		for _, e := range tcp {
+		for _, e := range entries {
 			fmt.Fprintf(&b, "    %s:\n", e.Name)
-			fmt.Fprintf(&b, "      loadBalancer:\n")
-			fmt.Fprintf(&b, "        servers:\n")
-			fmt.Fprintf(&b, "          - address: %s\n", e.Backend)
+			b.WriteString("      loadBalancer:\n")
+			b.WriteString("        servers:\n")
+			fmt.Fprintf(&b, "          - url: %s\n", e.Backend)
 		}
 	}
 	return b.Bytes()
 }
 
-// TraefikStatic renders the Traefik static config (entryPoints, file
-// provider directory). Customize for production TLS resolvers; this
-// emits a sane, opinionated baseline.
+// TraefikStatic renders the static config: the :80 and :443 entry
+// points, the file provider, and the ACME resolver when acme_email is
+// set. The dashboard is off: nothing should be exposed besides the
+// challenges.
 func TraefikStatic(cfg *config.Config) []byte {
 	var b bytes.Buffer
 	b.WriteString("# Auto-generated by MCTF (do not edit this file directly)\n")
 	b.WriteString("log:\n  level: INFO\n")
-	b.WriteString("api:\n  dashboard: true\n  insecure: false\n")
+	b.WriteString("api:\n  dashboard: false\n")
+	b.WriteString("ping:\n  entryPoint: web\n  manualRouting: true\n")
 	b.WriteString("entryPoints:\n")
 	b.WriteString("  web:\n    address: \":80\"\n")
 	b.WriteString("  websecure:\n    address: \":443\"\n")
-	b.WriteString("  tcp:\n    address: \":31337\"\n")
 	b.WriteString("providers:\n")
 	b.WriteString("  file:\n")
 	b.WriteString("    directory: /etc/traefik/dynamic\n")
 	b.WriteString("    watch: true\n")
+	if email := acmeEmail(cfg); email != "" {
+		b.WriteString("certificatesResolvers:\n")
+		fmt.Fprintf(&b, "  %s:\n", certResolver)
+		b.WriteString("    acme:\n")
+		fmt.Fprintf(&b, "      email: %q\n", email)
+		b.WriteString("      storage: /letsencrypt/acme.json\n")
+		b.WriteString("      httpChallenge:\n")
+		b.WriteString("        entryPoint: web\n")
+	}
 	return b.Bytes()
 }
 
-func projectName(cfg *config.Config, c *challenge.Challenge) string {
-	return strings.ToLower(fmt.Sprintf("mctf-%s-%s-%s", cfg.Event.Slug, c.CategoryDir, c.Slug))
+// ProjectName is the compose project of the event's ingress.
+func ProjectName(cfg *config.Config) string {
+	return strings.ToLower(fmt.Sprintf("mctf-%s-ingress", cfg.Event.Slug))
 }
 
-// targetContainer resolves the target container name for Traefik routing.
-// If the selected service sets an explicit container_name, that name is used directly
-// without project prefix or -1 suffix. Otherwise, the standard Compose container
-// name "<project>-<service>-1" is used.
-func targetContainer(project, path string, internalPort int) (string, error) {
-	svcName, containerName, err := selectService(path, internalPort)
-	if err != nil {
-		return "", err
-	}
-	if containerName != "" {
-		return containerName, nil
-	}
-	return fmt.Sprintf("%s-%s-1", project, svcName), nil
+// TraefikCompose renders the compose project that runs Traefik. The
+// static config's digest is a label, so a changed traefik.yml recreates
+// the container (the file provider only hot-reloads dynamic/).
+func TraefikCompose(cfg *config.Config, static []byte) []byte {
+	sum := sha256.Sum256(static)
+	var b bytes.Buffer
+	b.WriteString("# Auto-generated by MCTF (do not edit this file directly)\n")
+	fmt.Fprintf(&b, "name: %s\n", ProjectName(cfg))
+	b.WriteString("services:\n")
+	b.WriteString("  traefik:\n")
+	fmt.Fprintf(&b, "    image: %s\n", Image)
+	b.WriteString("    # Host networking: Traefik binds :80/:443 and reaches each\n")
+	b.WriteString("    # challenge on its published port, so challenges never share\n")
+	b.WriteString("    # a docker network.\n")
+	b.WriteString("    network_mode: host\n")
+	b.WriteString("    restart: unless-stopped\n")
+	b.WriteString("    security_opt:\n")
+	b.WriteString("      - no-new-privileges:true\n")
+	b.WriteString("    # With host networking a busy :80 or :443 only shows as Traefik\n")
+	b.WriteString("    # exiting after start; the healthcheck lets deploy notice.\n")
+	b.WriteString("    healthcheck:\n")
+	fmt.Fprintf(&b, "      test: [\"CMD\", \"wget\", \"-q\", \"-O\", \"/dev/null\", \"--header\", \"Host: %s\", \"http://127.0.0.1/ping\"]\n", pingHost)
+	b.WriteString("      interval: 5s\n")
+	b.WriteString("      timeout: 3s\n")
+	b.WriteString("      retries: 3\n")
+	b.WriteString("    labels:\n")
+	fmt.Fprintf(&b, "      mctf.static-config-sha256: %q\n", hex.EncodeToString(sum[:]))
+	b.WriteString("    volumes:\n")
+	b.WriteString("      - ./traefik.yml:/etc/traefik/traefik.yml:ro\n")
+	b.WriteString("      - ./dynamic:/etc/traefik/dynamic:ro\n")
+	b.WriteString("      - letsencrypt:/letsencrypt\n")
+	b.WriteString("volumes:\n")
+	b.WriteString("  letsencrypt: {}\n")
+	return b.Bytes()
 }
 
-// composeServiceName returns the selected service name from the compose
-// file (or explicit container_name if set).
-func composeServiceName(path string) (string, error) {
-	svcName, containerName, err := selectService(path, 0)
+// Files renders the ingress files keyed by path relative to the event
+// root. It returns nil when the event does not use Traefik ingress.
+func Files(cfg *config.Config, challs []*challenge.Challenge) (map[string][]byte, error) {
+	if !cfg.TraefikIngress() {
+		return nil, nil
+	}
+	entries, err := PlanEntries(cfg, challs)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if containerName != "" {
-		return containerName, nil
-	}
-	return svcName, nil
-}
-
-// selectService picks the primary service from a compose file. When multiple
-// services exist, it prefers services that declare ports matching internalPort,
-// then services declaring ports, then services with a build block, and finally
-// falls back to alphabetical order.
-func selectService(path string, internalPort int) (string, string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", "", fmt.Errorf("read %s: %w", path, err)
-	}
-	jsonBytes, err := yaml.YAMLToJSON(data)
-	if err != nil {
-		return "", "", fmt.Errorf("parse %s: %w", path, err)
-	}
-	var c composeShape
-	if err := yaml.Unmarshal(jsonBytes, &c); err != nil {
-		return "", "", fmt.Errorf("decode %s: %w", path, err)
-	}
-	if len(c.Services) == 0 {
-		return "", "", fmt.Errorf("%s declares no services", path)
-	}
-
-	type candidate struct {
-		name  string
-		score int
-		svc   composeService
-	}
-
-	candidates := make([]candidate, 0, len(c.Services))
-	for name, svc := range c.Services {
-		score := 0
-		if internalPort > 0 && serviceMatchesPort(svc, internalPort) {
-			score += 1000
-		}
-		if len(svc.Ports) > 0 {
-			score += 100
-		}
-		if svc.Build != nil {
-			score += 10
-		}
-		candidates = append(candidates, candidate{name: name, score: score, svc: svc})
-	}
-
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].score != candidates[j].score {
-			return candidates[i].score > candidates[j].score
-		}
-		return candidates[i].name < candidates[j].name
-	})
-
-	winner := candidates[0]
-	cn := ""
-	if winner.svc.ContainerName != "" {
-		cn = strings.TrimPrefix(winner.svc.ContainerName, "/")
-	}
-	return winner.name, cn, nil
-}
-
-func serviceMatchesPort(svc composeService, targetPort int) bool {
-	for _, p := range svc.Ports {
-		switch v := p.(type) {
-		case int:
-			if v == targetPort {
-				return true
-			}
-		case float64:
-			if int(v) == targetPort {
-				return true
-			}
-		case string:
-			clean := strings.TrimSpace(v)
-			clean = strings.Split(clean, "/")[0]
-			parts := strings.Split(clean, ":")
-			portStr := parts[len(parts)-1]
-			if parsed, err := strconv.Atoi(portStr); err == nil && parsed == targetPort {
-				return true
-			}
-		case map[string]any:
-			if target, ok := v["target"]; ok {
-				if tFloat, ok := target.(float64); ok && int(tFloat) == targetPort {
-					return true
-				}
-				if tInt, ok := target.(int); ok && tInt == targetPort {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	static := TraefikStatic(cfg)
+	return map[string][]byte{
+		filepath.Join(Dir, "traefik.yml"):            static,
+		filepath.Join(Dir, "dynamic", "dynamic.yml"): TraefikDynamic(cfg, entries),
+		filepath.Join(Dir, "docker-compose.yml"):     TraefikCompose(cfg, static),
+	}, nil
 }

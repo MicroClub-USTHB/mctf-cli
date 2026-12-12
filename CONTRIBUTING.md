@@ -8,7 +8,7 @@ Anyone with write access to `MicroClub-USTHB/mctf-cli`. If you're a challenge au
 
 ## Prerequisites
 
-- **Go 1.27.4+** (the version in `go.mod`; `go` downloads it automatically when `GOTOOLCHAIN=auto`)
+- **Go 1.27.5+** (the version in `go.mod`; `go` downloads it automatically when `GOTOOLCHAIN=auto`)
 - **GNU make** (any recent version)
 - **git**
 - **Python 3.10+** with `pyyaml` and `jsonschema` (only needed if you run the script-based sanity checks locally — CI runs them either way)

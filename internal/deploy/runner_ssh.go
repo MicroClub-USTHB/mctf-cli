@@ -95,12 +95,27 @@ func (r *SSHRunner) Down(ctx context.Context, u Unit, volumes bool) error {
 	return nil
 }
 
+// Remove force-removes the project's containers on the remote host, if
+// it has any. It does not depend on the project's remote directory.
+func (r *SSHRunner) Remove(ctx context.Context, project string) error {
+	if err := r.validate(); err != nil {
+		return fmt.Errorf("%s: %w", project, err)
+	}
+	if err := r.runSSH(ctx, removeScript(project)); err != nil {
+		return fmt.Errorf("%s: remove remote containers: %w", project, err)
+	}
+	return nil
+}
+
 func (r *SSHRunner) remoteProjectDir(u Unit) string {
 	return filepath.ToSlash(filepath.Join(r.RemoteRoot, u.ProjectName))
 }
 
+// remoteChallengeDir is where scp -r lands u.Cwd: the project dir plus
+// the folder's own name ("challenge" for a challenge, "traefik" for the
+// ingress).
 func (r *SSHRunner) remoteChallengeDir(u Unit) string {
-	return filepath.ToSlash(filepath.Join(r.remoteProjectDir(u), "challenge"))
+	return filepath.ToSlash(filepath.Join(r.remoteProjectDir(u), filepath.Base(u.Cwd)))
 }
 
 func (r *SSHRunner) remoteComposeCommand(u Unit, action string, volumes bool) string {

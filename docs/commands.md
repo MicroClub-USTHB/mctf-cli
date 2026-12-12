@@ -10,8 +10,8 @@ repo from scaffolding → validation → build → deploy → platform sync.
 
 | Mode | What it does |
 | --- | --- |
-| `docker` (default) | `docker compose up -d` locally. Publishes host ports; Traefik ingress is **opt-in** (`deploy.docker.ingress: traefik`). Best for local dev / single machine. |
-| `ssh` | scp the compose tree to a remote host and run compose over SSH. Supports wait-for-healthy, `IdentitiesOnly`, key-perm checks, and `ProxyJump`. For a single VPS. |
+| `docker` (default) | `docker compose up -d` locally. Publishes host ports. With `deploy.docker.ingress: traefik` it also runs Traefik on :80/:443, serving each HTTP service at `https://<subdomain>.<domain>` (Let's Encrypt with `acme_email`). Best for local dev / single machine. |
+| `ssh` | scp the compose tree to a remote host and run compose over SSH. Supports wait-for-healthy, `IdentitiesOnly`, key-perm checks, and `ProxyJump`. For a single VPS. The Traefik ingress runs on the remote host too. |
 | `kubernetes` | Generate Deployment/Service/Ingress manifests and `kubectl apply`. Deterministic NodePorts, pod-security hardening. For a cluster. |
 
 Deploys use **immutable pinned image tags** (built by `mctf build`), enabling
