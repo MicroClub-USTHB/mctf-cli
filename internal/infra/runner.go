@@ -93,11 +93,30 @@ func (r *TerraformRunner) run(ctx context.Context, dir string, steps ...[]string
 		cmd.Stdin = r.Stdin
 		cmd.Stdout = r.Stdout
 		cmd.Stderr = r.Stderr
+		// Killing terraform mid-apply loses track of the resources it was
+		// creating. Ask it to stop and wait until it has saved its state.
+		// On a terminal, Ctrl-C already reached terraform (same process
+		// group), and a second interrupt would make it quit at once.
+		cmd.Cancel = func() error {
+			if isTerminal(r.Stdin) {
+				return nil
+			}
+			return cmd.Process.Signal(os.Interrupt)
+		}
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("%s %s: %w", r.Bin, args[0], err)
 		}
 	}
 	return nil
+}
+
+func isTerminal(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 // DryRunner prints what would run instead of running it.
