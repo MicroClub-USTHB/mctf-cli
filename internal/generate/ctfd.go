@@ -9,6 +9,7 @@ import (
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/platform"
 )
 
 // ctfdManifest mirrors the shape of schema/ctfd-manifest.schema.json.
@@ -21,7 +22,7 @@ type ctfdManifest struct {
 	Value          *int       `yaml:"value"`
 	Type           string     `yaml:"type"`
 	Extra          *ctfdExtra `yaml:"extra,omitempty"`
-	Flags          []ctfdFlag `yaml:"flags"`
+	Flags          []ctfdFlag `yaml:"flags,omitempty"`
 	Tags           []string   `yaml:"tags,omitempty"`
 	Hints          []ctfdHint `yaml:"hints,omitempty"`
 	ConnectionInfo *string    `yaml:"connection_info"`
@@ -53,7 +54,7 @@ func CTFdManifest(cfg *config.Config, c *challenge.Challenge) ([]byte, error) {
 	m := c.Manifest
 	mf := ctfdManifest{
 		Name:        m.Challenge.Name,
-		Description: descriptionWithAuthor(m.Challenge.Description, m.Challenge.Author),
+		Description: platform.Description(c),
 		Author:      m.Challenge.Author,
 		Category:    m.Challenge.Category,
 	}
@@ -73,8 +74,12 @@ func CTFdManifest(cfg *config.Config, c *challenge.Challenge) ([]byte, error) {
 		}
 	}
 
-	// Flags
+	// Flags. A dynamic flag has no value here: the instancer registers
+	// one per team at spawn time.
 	for _, f := range m.Challenge.Flags {
+		if f.Flag == "" {
+			continue
+		}
 		cs := "case_insensitive"
 		if f.CaseSensitive {
 			cs = "case_sensitive"
@@ -101,8 +106,8 @@ func CTFdManifest(cfg *config.Config, c *challenge.Challenge) ([]byte, error) {
 	// files: paths relative to the challenge root
 	mf.Files = listAssets(c)
 
-	// state: hidden if force_hidden, otherwise visible
-	if m.Challenge.ForceHidden {
+	// state: hidden if force_hidden or in a wave not released yet
+	if platform.Hidden(cfg, c) {
 		mf.State = "hidden"
 	} else {
 		mf.State = "visible"
@@ -119,16 +124,6 @@ func CTFdManifest(cfg *config.Config, c *challenge.Challenge) ([]byte, error) {
 		return nil, err
 	}
 	return normalizeYAML(buf.Bytes()), nil
-}
-
-// descriptionWithAuthor appends an "**Author: <handle>**" line to the
-// challenge description, matching MCTF 5.0's existing format.
-func descriptionWithAuthor(desc, author string) string {
-	desc = strings.TrimRight(desc, "\n")
-	if author == "" {
-		return desc
-	}
-	return desc + "\n\n**Author: " + author + "**"
 }
 
 // normalizeYAML enforces \n line endings and a single trailing newline.

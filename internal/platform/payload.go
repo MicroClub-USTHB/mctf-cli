@@ -50,15 +50,29 @@ func scoringFrom(t string, points, initial, decay, minimum int) Scoring {
 	return Scoring{Type: "dynamic", Initial: initial, Decay: decay, Minimum: minimum}
 }
 
-// DescriptionWithAuthor matches the CTFd-manifest generator output so
-// the description sent over the wire equals what `mctf generate`
-// would have written.
-func DescriptionWithAuthor(desc, author string) string {
-	desc = strings.TrimRight(desc, "\n")
-	if author == "" {
-		return desc
+// Description is the challenge text shown to players: the manifest's
+// description, its links as a Markdown list, and the author line. The
+// generated CTFd manifest and every platform target use it.
+func Description(c *challenge.Challenge) string {
+	m := c.Manifest.Challenge
+	desc := strings.TrimRight(m.Description, "\n")
+	if len(m.Links) > 0 {
+		desc += "\n\n**Links:**\n"
+		for _, l := range m.Links {
+			desc += "\n- <" + l + ">"
+		}
 	}
-	return desc + "\n\n**Author: " + author + "**"
+	if m.Author != "" {
+		desc += "\n\n**Author: " + m.Author + "**"
+	}
+	return desc
+}
+
+// Hidden reports whether players must not see the challenge yet: it is
+// force_hidden, or its wave is after event.current_wave.
+func Hidden(cfg *config.Config, c *challenge.Challenge) bool {
+	m := c.Manifest.Challenge
+	return m.ForceHidden || (cfg != nil && !cfg.Event.WaveReleased(m.Wave))
 }
 
 // ConnectionInfo is the URL shown to players alongside the description.

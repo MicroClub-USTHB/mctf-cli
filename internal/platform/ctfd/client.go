@@ -18,6 +18,9 @@ import (
 	"time"
 )
 
+// uploadTimeout bounds one asset upload (assets may reach 100 MB).
+const uploadTimeout = 15 * time.Minute
+
 // Client talks to a CTFd instance over HTTPS using a bearer token.
 type Client struct {
 	BaseURL string
@@ -49,7 +52,8 @@ type Challenge struct {
 	Decay   *int `json:"decay,omitempty"`
 	Minimum *int `json:"minimum,omitempty"`
 
-	ConnectionInfo string `json:"connection_info,omitempty"`
+	// Always sent, so an update can clear it.
+	ConnectionInfo string `json:"connection_info"`
 }
 
 // Flag is one CTFd flag (always type "static" for v0).
@@ -58,8 +62,16 @@ type Flag struct {
 	ChallengeID int    `json:"challenge_id,omitempty"`
 	Type        string `json:"type"` // "static"
 	Content     string `json:"content"`
-	Data        string `json:"data,omitempty"` // "case_sensitive" | "" (CTFd convention)
+	// Data is "case_insensitive" to ignore case. CTFd compares every
+	// other value, including "", case-sensitively. The instancer stores
+	// the owning team and instance here.
+	Data string `json:"data,omitempty"`
 }
+
+const (
+	flagCaseSensitive   = "case_sensitive"
+	flagCaseInsensitive = "case_insensitive"
+)
 
 // Tag is one CTFd tag.
 type Tag struct {
@@ -164,8 +176,9 @@ func (c *Client) AddFlag(ctx context.Context, challengeID int, content string, c
 		Type:        "static",
 		Content:     content,
 	}
+	in.Data = flagCaseInsensitive
 	if caseSensitive {
-		in.Data = "case_sensitive"
+		in.Data = flagCaseSensitive
 	}
 	var env envelope[Flag]
 	if err := c.do(ctx, "POST", "/api/v1/flags", in, &env); err != nil {
@@ -278,7 +291,11 @@ func (c *Client) UploadFile(ctx context.Context, challengeID int, name string, c
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := c.HTTP.Do(req)
+	// The client timeout covers sending the body, which is far too short
+	// for a large handout on a slow uplink.
+	hc := *c.HTTP
+	hc.Timeout = uploadTimeout
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("POST /api/v1/files: %w", err)
 	}

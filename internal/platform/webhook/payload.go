@@ -135,8 +135,8 @@ func BuildSync(cfg *config.Config, challs []*challenge.Challenge, category, slug
 			Difficulty:     m.Difficulty,
 			Wave:           m.Wave,
 			Archetype:      c.Archetype,
-			Hidden:         m.ForceHidden,
-			Description:    platform.DescriptionWithAuthor(m.Description, m.Author),
+			Hidden:         platform.Hidden(cfg, c),
+			Description:    platform.Description(c),
 			Scoring:        Scoring{Type: s.Type, Points: s.Points, Initial: s.Initial, Decay: s.Decay, Minimum: s.Minimum},
 			Flags:          []Flag{},
 			Tags:           []string{fmt.Sprintf("wave %d", m.Wave)},
@@ -145,6 +145,9 @@ func BuildSync(cfg *config.Config, challs []*challenge.Challenge, category, slug
 			Files:          assetFiles(c.AssetsDir),
 		}
 		for _, f := range m.Flags {
+			if f.Flag == "" {
+				continue // dynamic: minted per team by the instancer
+			}
 			entry.Flags = append(entry.Flags, Flag{Flag: f.Flag, CaseSensitive: f.CaseSensitive})
 		}
 		entry.Tags = append(entry.Tags, m.Tags...)

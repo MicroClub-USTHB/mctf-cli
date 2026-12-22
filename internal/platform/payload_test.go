@@ -57,11 +57,39 @@ func TestConnectionInfo(t *testing.T) {
 	}
 }
 
-func TestDescriptionWithAuthor(t *testing.T) {
-	if got := DescriptionWithAuthor("desc\n\n", "bob"); got != "desc\n\n**Author: bob**" {
-		t.Errorf("with author: got %q", got)
+func TestDescription(t *testing.T) {
+	c := &challenge.Challenge{}
+	c.Manifest.Challenge.Description = "desc\n\n"
+	if got := Description(c); got != "desc" {
+		t.Errorf("got %q", got)
 	}
-	if got := DescriptionWithAuthor("desc\n", ""); got != "desc" {
-		t.Errorf("no author: got %q", got)
+	c.Manifest.Challenge.Author = "bob"
+	c.Manifest.Challenge.Links = []string{"https://a.example/x"}
+	want := "desc\n\n**Links:**\n\n- <https://a.example/x>\n\n**Author: bob**"
+	if got := Description(c); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestHidden(t *testing.T) {
+	one := 1
+	c := &challenge.Challenge{}
+	c.Manifest.Challenge.Wave = 2
+	if Hidden(&config.Config{}, c) {
+		t.Error("no current_wave: every wave is visible")
+	}
+	if !Hidden(&config.Config{Event: config.Event{CurrentWave: &one}}, c) {
+		t.Error("wave 2 must be hidden while current_wave is 1")
+	}
+	c.Manifest.Challenge.Wave = 1
+	if Hidden(&config.Config{Event: config.Event{CurrentWave: &one}}, c) {
+		t.Error("wave 1 is released")
+	}
+	if !Hidden(&config.Config{Event: config.Event{HideAll: true}}, c) {
+		t.Error("current_wave: null hides everything")
+	}
+	c.Manifest.Challenge.ForceHidden = true
+	if !Hidden(nil, c) {
+		t.Error("force_hidden always hides")
 	}
 }

@@ -244,7 +244,7 @@ func (p *Platform) diff(cfg *config.Config, challs []*challenge.Challenge, remot
 }
 
 func buildChallengePayload(cfg *config.Config, c *challenge.Challenge, id string) Challenge {
-	desc := platform.DescriptionWithAuthor(c.Manifest.Challenge.Description, c.Manifest.Challenge.Author)
+	desc := platform.Description(c)
 	if conn := platform.ConnectionInfo(cfg, c); conn != "" {
 		desc += "\n\n**Connection:** `" + conn + "`"
 	}

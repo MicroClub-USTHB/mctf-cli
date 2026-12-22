@@ -160,3 +160,17 @@ func PrintPlanJSON(w io.Writer, plan *Plan) error {
 	_, err = fmt.Fprintln(w, string(body))
 	return err
 }
+
+// ChallengeIDs maps Key(category, name) to the CTFd id of every remote
+// challenge, hidden ones included.
+func (p *Platform) ChallengeIDs(ctx context.Context) (map[string]int, error) {
+	existing, err := p.client.ListChallenges(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list challenges: %w", err)
+	}
+	ids := make(map[string]int, len(existing))
+	for _, c := range existing {
+		ids[Key(c.Category, c.Name)] = c.ID
+	}
+	return ids, nil
+}

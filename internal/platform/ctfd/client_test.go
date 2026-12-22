@@ -144,8 +144,9 @@ func TestAddFlag_StampsCaseSensitive(t *testing.T) {
 	}
 	var got2 Flag
 	_ = json.Unmarshal(f.bodies[1], &got2)
-	if got2.Data != "" {
-		t.Errorf("case-insensitive flag should leave Data empty, got %q", got2.Data)
+	// CTFd ignores case only for this exact value.
+	if got2.Data != "case_insensitive" {
+		t.Errorf("Data = %q, want case_insensitive", got2.Data)
 	}
 }
 
