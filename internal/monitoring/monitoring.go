@@ -1,6 +1,6 @@
 // Package monitoring renders and runs the MCTF observability stack:
-// Prometheus + Grafana + cAdvisor, with scrape config derived from the
-// event's instanced challenges and a prebuilt container-overview dashboard.
+// Prometheus + Grafana + cAdvisor, with a prebuilt container-overview
+// dashboard.
 //
 // The rendered stack lives under <eventRoot>/monitoring/stack/ so it never
 // collides with the operator-facing monitoring/prometheus.yml that
@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
 )
 
@@ -98,18 +97,13 @@ type Stack struct {
 }
 
 // Plan renders the full stack for the event without touching disk.
-func Plan(cfg *config.Config, eventRoot string, challs []*challenge.Challenge) (*Stack, error) {
+func Plan(cfg *config.Config, eventRoot string) (*Stack, error) {
 	opts := OptionsFromConfig(cfg)
 	dir := filepath.Join(eventRoot, StackDir)
 
-	prom, err := PrometheusConfig(challs)
-	if err != nil {
-		return nil, fmt.Errorf("prometheus: %w", err)
-	}
-
 	files := map[string][]byte{
 		filepath.Join(dir, "docker-compose.yml"):                                       ComposeConfig(opts),
-		filepath.Join(dir, "prometheus.yml"):                                           prom,
+		filepath.Join(dir, "prometheus.yml"):                                           PrometheusConfig(),
 		filepath.Join(dir, "grafana", "provisioning", "datasources", "datasource.yml"): GrafanaDatasource(opts),
 		filepath.Join(dir, "grafana", "provisioning", "dashboards", "dashboards.yml"):  GrafanaDashboardProvider(),
 		filepath.Join(dir, "grafana", "dashboards", "mctf-overview.json"):              OverviewDashboard(),
