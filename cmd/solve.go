@@ -1,16 +1,22 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/generate"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/instancer"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/solve"
 )
@@ -47,7 +53,7 @@ var solveCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		challs, _, err := challenge.Discover(flagDir, cfg.ChallengesDir)
+		challs, err := discoverLenient(flagDir, cfg)
 		if err != nil {
 			return err
 		}
@@ -65,11 +71,7 @@ var solveCmd = &cobra.Command{
 		var instTarget *solve.InstanceTarget
 		switch {
 		case flagSolveInstance != "":
-			store, err := openStore()
-			if err != nil {
-				return err
-			}
-			c, it, err := resolveInstanceTarget(store, challs, flagSolveInstance)
+			c, it, err := findInstanceTarget(cmd.Context(), challs, flagSolveInstance)
 			if err != nil {
 				return err
 			}
@@ -148,6 +150,69 @@ var solveCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// findInstanceTarget resolves an instance id on the remote instancer when
+// instancer.url is set, like `mctf instance`, else in the local store.
+func findInstanceTarget(ctx context.Context, challs []*challenge.Challenge, id string) (*challenge.Challenge, *solve.InstanceTarget, error) {
+	if baseURL, ok := remoteInstancerURL(); ok {
+		return resolveRemoteTarget(ctx, newRemoteClient(baseURL), challs, id)
+	}
+	store, err := openStore()
+	if err != nil {
+		return nil, nil, err
+	}
+	return resolveInstanceTarget(store, challs, id)
+}
+
+func resolveRemoteTarget(ctx context.Context, client *instancer.APIClient, challs []*challenge.Challenge, id string) (*challenge.Challenge, *solve.InstanceTarget, error) {
+	instances, err := client.List(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, inst := range instances {
+		if inst.InstanceID != id {
+			continue
+		}
+		for _, c := range challs {
+			if c.Archetype != challenge.ArchetypeInstanced || generate.InstanceID(c) != inst.ChallengeID {
+				continue
+			}
+			it := &solve.InstanceTarget{ID: id, TeamID: inst.TeamID, Ports: map[int]int{}}
+			for k, v := range inst.Ports {
+				if n, err := strconv.Atoi(k); err == nil {
+					it.Ports[n] = v
+				}
+			}
+			applyPublicURL(it, c, inst.PublicURL)
+			// No per-team flag is normal for a static-flag challenge: the
+			// manifest flags are accepted too.
+			it.Flag, _ = client.Flag(ctx, id)
+			return c, it, nil
+		}
+		return nil, nil, fmt.Errorf("instance %q references unknown challenge %q", id, inst.ChallengeID)
+	}
+	return nil, nil, fmt.Errorf("no instance with id %q on the remote instancer", id)
+}
+
+// applyPublicURL points the target at the address the instancer gives to
+// players: "https://host" for HTTP, "host:port" for TCP.
+func applyPublicURL(it *solve.InstanceTarget, c *challenge.Challenge, public string) {
+	if strings.Contains(public, "://") {
+		if u, err := url.Parse(public); err == nil {
+			it.URL, it.Host = public, u.Hostname()
+		}
+		return
+	}
+	host, port, err := net.SplitHostPort(public)
+	if err != nil {
+		it.Host = public
+		return
+	}
+	it.Host = host
+	if n, err := strconv.Atoi(port); err == nil && c.Manifest.Deploy.InternalPort != nil {
+		it.Ports[*c.Manifest.Deploy.InternalPort] = n
+	}
 }
 
 // instanceGetter is the slice of the instancer store that

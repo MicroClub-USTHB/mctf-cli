@@ -9,8 +9,8 @@
   "properties": {
     "id": {
       "type": "string",
-      "pattern": "^[a-z0-9_-]{1,64}$",
-      "description": "Lowercased challenge slug. Stable across regenerations."
+      "pattern": "^[a-z0-9-]{1,45}$",
+      "description": "challenge.name reduced to a-z, 0-9 and \"-\". Used in per-instance hostnames and compose project names."
     },
     "name": {
       "type": "string",
@@ -52,6 +52,10 @@
       "type": "integer",
       "minimum": 1,
       "default": 1
+    },
+    "disable_dynamic_flags": {
+      "type": "boolean",
+      "description": "true when the manifest flag is static, so the instancer keeps it instead of minting one per team."
     },
     "image": {
       "type": "string",

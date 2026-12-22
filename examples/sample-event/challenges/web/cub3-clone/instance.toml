@@ -10,6 +10,7 @@ ports = [8000]
 timeout = 1800
 extend_time = 900
 max_per_team = 1
+disable_dynamic_flags = true
 
 [resources]
 cpu = "0.5"

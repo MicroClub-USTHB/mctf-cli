@@ -18,6 +18,7 @@ import (
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/generate"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/instancer"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/plugin"
 )
@@ -90,7 +91,7 @@ var instanceSpawnCmd = &cobra.Command{
 			fmt.Printf("  port:  container %d -> host %d\n", internal, host)
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 		defer cancel()
 		runner := instancer.NewDockerRunner()
 		containers, err := runner.Up(ctx, *spec)
@@ -177,7 +178,7 @@ var instanceDestroyCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("resolve compose file for instance %s: %w", inst.ID, err)
 		}
-		spec := instancer.SpawnSpec{ID: inst.ID, ComposeFile: composeFile}
+		spec := instancer.SpecFor(inst, composeFile)
 
 		ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 		defer cancel()
@@ -244,11 +245,11 @@ var flagInstExtendBy time.Duration
 
 var instanceExtendCmd = &cobra.Command{
 	Use:   "extend <instance-id>",
-	Short: "Bump an instance's expiry by --by (remote instancer when instancer.url is set, else local store)",
+	Short: "Bump a local instance's expiry by --by (not available on a remote instancer)",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if url, ok := remoteInstancerURL(); ok {
-			return extendRemoteInstance(cmd.Context(), url, args[0], flagInstExtendBy)
+			return fmt.Errorf("the remote instancer (%s) has no admin call to extend an instance; the team extends it from the instancer page", url)
 		}
 
 		store, err := openStore()
@@ -486,10 +487,12 @@ var instanceReapCmd = &cobra.Command{
 			if err != nil {
 				return fmt.Errorf("resolve compose file for instance %s: %w", inst.ID, err)
 			}
-			spec := instancer.SpawnSpec{ID: inst.ID, ComposeFile: composeFile}
+			spec := instancer.SpecFor(inst, composeFile)
 			if err := runner.Down(ctx, spec, false); err != nil {
+				// Keep the record, or nothing would ever stop the containers.
 				fmt.Fprintf(os.Stderr, "warning: %s: %v\n", inst.ID, err)
 				failed++
+				continue
 			}
 			if err := store.Delete(inst.ID); err != nil {
 				return err
@@ -537,13 +540,20 @@ func newRemoteClient(baseURL string) *instancer.APIClient {
 // spawnRemoteInstance requests the remote instancer's admin API to spawn a new instance.
 func spawnRemoteInstance(ctx context.Context, baseURL, category, slug, teamID, flagOverride string) error {
 	client := newRemoteClient(baseURL)
-	challengeID := category + "/" + slug
-	req := instancer.AdminSpawnRequest{
-		ChallengeID: challengeID,
-		TeamID:      teamID,
-		UserID:      teamID,
-		Flag:        flagOverride,
+	if flagOverride != "" {
+		return fmt.Errorf("--flag is not supported by the remote instancer: it mints the flag itself")
 	}
+	userID, err := strconv.Atoi(teamID)
+	if err != nil || userID < 1 {
+		return fmt.Errorf("the remote instancer spawns for a CTFd user: --team must be a numeric CTFd user id, got %q", teamID)
+	}
+	_, ch, err := loadInstanced(category, slug)
+	if err != nil {
+		return err
+	}
+	// The instancer knows a challenge by the id in its instance.toml.
+	challengeID := generate.InstanceID(ch)
+	req := instancer.AdminSpawnRequest{ChallengeID: challengeID, UserID: userID}
 	inst, err := client.Spawn(ctx, req)
 	if err != nil {
 		return err
@@ -556,7 +566,7 @@ func spawnRemoteInstance(ctx context.Context, baseURL, category, slug, teamID, f
 		fmt.Println(string(body))
 		return nil
 	}
-	fmt.Printf("spawning %s for team %q (remote: %s)\n", challengeID, teamID, baseURL)
+	fmt.Printf("spawning %s for CTFd user %s (remote: %s)\n", challengeID, teamID, baseURL)
 	fmt.Printf("  id:     %s\n", inst.InstanceID)
 	if inst.PublicURL != "" {
 		fmt.Printf("  url:    %s\n", inst.PublicURL)
@@ -569,21 +579,6 @@ func spawnRemoteInstance(ctx context.Context, baseURL, category, slug, teamID, f
 	} else {
 		fmt.Printf("\nspawn complete\n")
 	}
-	return nil
-}
-
-// extendRemoteInstance extends an instance's lifetime via the remote instancer's admin API.
-func extendRemoteInstance(ctx context.Context, baseURL, id string, by time.Duration) error {
-	client := newRemoteClient(baseURL)
-	durationMinutes := int(by.Minutes())
-	if durationMinutes <= 0 {
-		durationMinutes = 1
-	}
-	expires, err := client.Extend(ctx, id, durationMinutes)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("extended %s (remote: %s) — now expires %s\n", id, baseURL, expires)
 	return nil
 }
 
@@ -725,7 +720,7 @@ func loadInstanced(category, slug string) (*config.Config, *challenge.Challenge,
 	if err != nil {
 		return nil, nil, err
 	}
-	challs, _, err := challenge.Discover(abs, cfg.ChallengesDir)
+	challs, err := discoverStrict(abs, cfg, category, slug)
 	if err != nil {
 		return nil, nil, err
 	}

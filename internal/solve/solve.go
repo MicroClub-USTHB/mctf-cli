@@ -63,6 +63,8 @@ type InstanceTarget struct {
 	TeamID string
 	// Host is where the instance is reachable; defaults to 127.0.0.1.
 	Host string
+	// URL overrides the http://Host:port URL, e.g. behind an ingress.
+	URL string
 	// Ports maps internal container ports to allocated host ports.
 	Ports map[int]int
 	// Flag is the per-team flag value, accepted in addition to the
@@ -254,7 +256,11 @@ func envForInstance(cfg *config.Config, c *challenge.Challenge, inst *InstanceTa
 		env = append(env, fmt.Sprintf("PORT=%d", hostPort))
 		tcp := c.Manifest.Deploy != nil && c.Manifest.Deploy.TCP
 		if !tcp {
-			env = append(env, fmt.Sprintf("URL=http://%s:%d", host, hostPort))
+			u := inst.URL
+			if u == "" {
+				u = fmt.Sprintf("http://%s:%d", host, hostPort)
+			}
+			env = append(env, "URL="+u)
 		}
 	}
 	return env
