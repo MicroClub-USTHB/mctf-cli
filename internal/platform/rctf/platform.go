@@ -2,13 +2,16 @@ package rctf
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
@@ -46,6 +49,12 @@ type PlanItem struct {
 	Reason   string    // explanation for action
 	Payload  Challenge // payload to submit to rCTF
 	Existing *Challenge
+	Assets   []asset // local files; Payload.Files is set from them
+}
+
+// asset is one local handout and its rCTF URL, "" until uploaded.
+type asset struct {
+	name, path, sha256, url string
 }
 
 // PlanItemJSON is the JSON representation emitted when --json is passed.
@@ -76,7 +85,10 @@ func (p *Platform) Sync(ctx context.Context, req platform.SyncRequest) error {
 		remoteMap[r.ID] = r
 	}
 
-	plan := p.diff(req.Config, challs, remoteMap, req.AllowUpdate)
+	plan, err := p.diff(ctx, req.Config, challs, remoteMap, req.AllowUpdate)
+	if err != nil {
+		return err
+	}
 
 	if req.JSON {
 		if err := printPlanJSON(req.Out, plan); err != nil {
@@ -94,6 +106,9 @@ func (p *Platform) Sync(ctx context.Context, req platform.SyncRequest) error {
 	for _, item := range plan {
 		if item.Action == ActionSkip {
 			continue
+		}
+		if err := p.uploadAssets(ctx, &item); err != nil {
+			return fmt.Errorf("sync %s: %w", item.Slug, err)
 		}
 		if _, err := p.client.PutChallenge(ctx, item.ID, item.Payload); err != nil {
 			return fmt.Errorf("sync %s: %w", item.Slug, err)
@@ -151,96 +166,120 @@ func (p *Platform) Unsync(ctx context.Context, t platform.Target) error {
 	return p.client.DeleteChallenge(ctx, t.ID)
 }
 
-// Configure pushes event metadata to rCTF.
-func (p *Platform) Configure(ctx context.Context, ev platform.EventConfig) error {
-	meta := ConfigMeta{
-		Name:        ev.Name,
-		Description: ev.Description,
-	}
-
-	if ev.StartAt != "" {
-		if t, err := time.Parse(time.RFC3339, ev.StartAt); err == nil {
-			ms := t.UnixMilli()
-			meta.StartTime = &ms
-		}
-	}
-	if ev.EndAt != "" {
-		if t, err := time.Parse(time.RFC3339, ev.EndAt); err == nil {
-			ms := t.UnixMilli()
-			meta.EndTime = &ms
-		}
-	}
-
-	return p.client.Configure(ctx, meta)
+// Configure always fails: rCTF reads the event name, start and end from
+// its own configuration files and has no API to change them.
+func (p *Platform) Configure(context.Context, platform.EventConfig) error {
+	return errors.New("rCTF has no API for event settings: set ctfName, startTime and endTime in its config files (rctf.d/) and restart it")
 }
 
-func (p *Platform) diff(cfg *config.Config, challs []*challenge.Challenge, remote map[string]Challenge, allowUpdate bool) []PlanItem {
+func (p *Platform) diff(ctx context.Context, cfg *config.Config, challs []*challenge.Challenge, remote map[string]Challenge, allowUpdate bool) ([]PlanItem, error) {
 	items := make([]PlanItem, 0, len(challs))
 
 	for _, c := range challs {
-		slug := c.CategoryDir + "/" + c.Slug
 		id := c.CategoryDir + "-" + c.Slug
-		payload := buildChallengePayload(cfg, c, id)
-
 		existing, found := remote[id]
 		if !found {
-			// Try fallback matching by bare slug if remote was created that way
-			existing, found = remote[c.Slug]
-			if found {
+			// Fall back to a challenge created under its bare slug.
+			if existing, found = remote[c.Slug]; found {
 				id = c.Slug
-				payload.ID = id
 			}
 		}
-
-		if !found {
-			items = append(items, PlanItem{
-				Slug:    slug,
-				ID:      id,
-				Action:  ActionCreate,
-				Reason:  "new challenge",
-				Payload: payload,
-			})
-			continue
+		payload := buildChallengePayload(cfg, c, id)
+		item := PlanItem{Slug: c.CategoryDir + "/" + c.Slug, ID: id, Action: ActionSkip, Payload: payload}
+		if found {
+			item.Existing = &existing
 		}
 
-		if challengesEqual(payload, existing) {
-			if allowUpdate {
-				items = append(items, PlanItem{
-					Slug:     slug,
-					ID:       id,
-					Action:   ActionUpdate,
-					Reason:   "forced update (--allow-update)",
-					Payload:  payload,
-					Existing: &existing,
-				})
-			} else {
-				items = append(items, PlanItem{
-					Slug:     slug,
-					ID:       id,
-					Action:   ActionSkip,
-					Reason:   "up to date (use --allow-update to force)",
-					Payload:  payload,
-					Existing: &existing,
-				})
+		switch {
+		case platform.Hidden(cfg, c) && found:
+			item.Reason = "hidden locally but public on rCTF, which has no hidden state — remove it with `mctf platform unsync`"
+		case platform.Hidden(cfg, c):
+			item.Reason = "hidden (force_hidden or unreleased wave)"
+		case payload.Flag == "":
+			item.Reason = "no static flag — rCTF does not support per-team flags"
+		default:
+			assets, err := p.findAssets(ctx, c)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", item.Slug, err)
 			}
-			continue
+			item.Assets = assets
+			item.Payload.Files = assetLinks(assets)
+			switch {
+			case !found:
+				item.Action, item.Reason = ActionCreate, "new challenge"
+			case challengesEqual(item.Payload, existing):
+				item.Reason = "up to date"
+			case allowUpdate:
+				item.Action, item.Reason = ActionUpdate, "changed"
+			default:
+				item.Reason = "changed — re-run with --update to apply"
+			}
 		}
-
-		items = append(items, PlanItem{
-			Slug:     slug,
-			ID:       id,
-			Action:   ActionUpdate,
-			Reason:   "metadata changed",
-			Payload:  payload,
-			Existing: &existing,
-		})
+		items = append(items, item)
 	}
 
 	sort.Slice(items, func(i, j int) bool {
 		return items[i].Slug < items[j].Slug
 	})
+	return items, nil
+}
 
-	return items
+// findAssets lists the challenge's handouts with the URL of those rCTF
+// already stores.
+func (p *Platform) findAssets(ctx context.Context, c *challenge.Challenge) ([]asset, error) {
+	if c.AssetsDir == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(c.AssetsDir)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []asset
+	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		path := filepath.Join(c.AssetsDir, e.Name())
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		a := asset{name: e.Name(), path: path, sha256: fmt.Sprintf("%x", sha256.Sum256(data))}
+		if a.url, err = p.client.FileURL(ctx, a.name, a.sha256); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+func (p *Platform) uploadAssets(ctx context.Context, item *PlanItem) error {
+	for i := range item.Assets {
+		a := &item.Assets[i]
+		if a.url != "" {
+			continue
+		}
+		data, err := os.ReadFile(a.path)
+		if err != nil {
+			return err
+		}
+		if a.url, err = p.client.Upload(ctx, a.name, data); err != nil {
+			return err
+		}
+	}
+	item.Payload.Files = assetLinks(item.Assets)
+	return nil
+}
+
+func assetLinks(assets []asset) []ChallengeFile {
+	out := make([]ChallengeFile, 0, len(assets)) // [] rather than null in JSON
+	for _, a := range assets {
+		out = append(out, ChallengeFile{Name: a.name, URL: a.url})
+	}
+	return out
 }
 
 func buildChallengePayload(cfg *config.Config, c *challenge.Challenge, id string) Challenge {
@@ -248,21 +287,10 @@ func buildChallengePayload(cfg *config.Config, c *challenge.Challenge, id string
 	if conn := platform.ConnectionInfo(cfg, c); conn != "" {
 		desc += "\n\n**Connection:** `" + conn + "`"
 	}
-
 	cat := c.Manifest.Challenge.Category
 	if cat == "" {
 		cat = c.CategoryDir
 	}
-
-	s := platform.ResolveScoring(cfg, c.Manifest.Challenge.Scoring)
-
-	var flags []ChallengeFlag
-	for _, f := range c.Manifest.Challenge.Flags {
-		if f.Flag != "" {
-			flags = append(flags, ChallengeFlag{Flag: f.Flag})
-		}
-	}
-
 	chall := Challenge{
 		ID:               id,
 		Name:             c.Manifest.Challenge.Name,
@@ -270,47 +298,28 @@ func buildChallengePayload(cfg *config.Config, c *challenge.Challenge, id string
 		Description:      desc,
 		Category:         cat,
 		TiebreakEligible: true,
-		Flags:            flags,
+		Files:            []ChallengeFile{},
 	}
-
-	if s.Type == "dynamic" {
-		chall.Initial = s.Initial
-		chall.Min = s.Minimum
-		chall.Decay = s.Decay
+	for _, f := range c.Manifest.Challenge.Flags {
+		if f.Flag != "" {
+			chall.Flag = f.Flag
+			break
+		}
+	}
+	// rCTF computes the decay itself between max and min.
+	if s := platform.ResolveScoring(cfg, c.Manifest.Challenge.Scoring); s.Type == "dynamic" {
+		chall.Points = Points{Max: s.Initial, Min: s.Minimum}
 	} else {
-		chall.Initial = s.Points
-		chall.Min = s.Points
-		chall.Decay = 0
+		chall.Points = Points{Max: s.Points, Min: s.Points}
 	}
-
 	return chall
 }
 
 func challengesEqual(a, b Challenge) bool {
-	if a.Name != b.Name ||
-		a.Description != b.Description ||
-		a.Category != b.Category ||
-		a.Author != b.Author ||
-		a.TiebreakEligible != b.TiebreakEligible ||
-		a.Initial != b.Initial ||
-		a.Min != b.Min ||
-		a.Decay != b.Decay {
-		return false
-	}
-
-	if len(a.Flags) != len(b.Flags) {
-		return false
-	}
-	for i := range a.Flags {
-		if a.Flags[i].Flag != b.Flags[i].Flag {
-			return false
-		}
-	}
-
-	if len(a.Files) != len(b.Files) {
-		return false
-	}
-	return reflect.DeepEqual(a.Files, b.Files)
+	files := func(c Challenge) []ChallengeFile { return append([]ChallengeFile{}, c.Files...) }
+	fa, fb := files(a), files(b)
+	a.Files, b.Files = nil, nil
+	return reflect.DeepEqual(a, b) && slices.Equal(fa, fb)
 }
 
 func filterChallenges(challs []*challenge.Challenge, catFilter, slugFilter string) []*challenge.Challenge {

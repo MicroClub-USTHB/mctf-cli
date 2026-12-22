@@ -3,6 +3,7 @@ package rctf
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,21 +35,15 @@ func NewClient(rawURL, token string) (*Client, error) {
 		baseURL: strings.TrimRight(rawURL, "/"),
 		token:   token,
 		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout: 5 * time.Minute, // uploads send whole assets,
 		},
 	}, nil
 }
 
-// ListChallenges returns all challenges configured on the rCTF instance.
+// ListChallenges returns every challenge, flags included.
 func (c *Client) ListChallenges(ctx context.Context) ([]Challenge, error) {
-	endpoint := c.baseURL + "/api/v1/challs"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-
 	var resp Response[[]Challenge]
-	if err := c.do(req, &resp); err != nil {
+	if err := c.call(ctx, http.MethodGet, "/admin/challs", nil, &resp); err != nil {
 		return nil, fmt.Errorf("list challenges: %w", err)
 	}
 	return resp.Data, nil
@@ -56,20 +51,9 @@ func (c *Client) ListChallenges(ctx context.Context) ([]Challenge, error) {
 
 // PutChallenge creates or updates a challenge on the rCTF instance.
 func (c *Client) PutChallenge(ctx context.Context, id string, chall Challenge) (*Challenge, error) {
-	endpoint := fmt.Sprintf("%s/api/v1/challs/%s", c.baseURL, url.PathEscape(id))
-	body, err := json.Marshal(chall)
-	if err != nil {
-		return nil, fmt.Errorf("encode challenge payload: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-
 	var resp Response[Challenge]
-	if err := c.do(req, &resp); err != nil {
+	body := map[string]any{"data": chall}
+	if err := c.call(ctx, http.MethodPut, "/admin/challs/"+url.PathEscape(id), body, &resp); err != nil {
 		return nil, fmt.Errorf("put challenge %q: %w", id, err)
 	}
 	return &resp.Data, nil
@@ -77,38 +61,63 @@ func (c *Client) PutChallenge(ctx context.Context, id string, chall Challenge) (
 
 // DeleteChallenge deletes a challenge from the rCTF instance.
 func (c *Client) DeleteChallenge(ctx context.Context, id string) error {
-	endpoint := fmt.Sprintf("%s/api/v1/challs/%s", c.baseURL, url.PathEscape(id))
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
-	if err != nil {
-		return fmt.Errorf("create request: %w", err)
-	}
-
 	var resp Response[any]
-	if err := c.do(req, &resp); err != nil {
+	if err := c.call(ctx, http.MethodDelete, "/admin/challs/"+url.PathEscape(id), nil, &resp); err != nil {
 		return fmt.Errorf("delete challenge %q: %w", id, err)
 	}
 	return nil
 }
 
-// Configure updates event-level metadata (name, start/end timestamps).
-func (c *Client) Configure(ctx context.Context, meta ConfigMeta) error {
-	endpoint := c.baseURL + "/api/v1/admin/config"
-	body, err := json.Marshal(AdminConfigUpdate{Meta: meta})
-	if err != nil {
-		return fmt.Errorf("encode config payload: %w", err)
+// FileURL returns the URL of an already uploaded file, or "" when rCTF
+// does not have it.
+func (c *Client) FileURL(ctx context.Context, name, sha256 string) (string, error) {
+	var resp Response[[]struct {
+		URL string `json:"url"`
+	}]
+	body := map[string]any{"uploads": []uploadQuery{{SHA256: sha256, Name: name}}}
+	if err := c.call(ctx, http.MethodPost, "/admin/upload/query", body, &resp); err != nil {
+		return "", fmt.Errorf("look up file %q: %w", name, err)
 	}
+	if len(resp.Data) == 0 {
+		return "", nil
+	}
+	return resp.Data[0].URL, nil
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, endpoint, bytes.NewReader(body))
+// Upload stores a file and returns its URL.
+func (c *Client) Upload(ctx context.Context, name string, content []byte) (string, error) {
+	var resp Response[[]ChallengeFile]
+	body := map[string]any{"files": []uploadItem{{
+		Name: name,
+		Data: "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(content),
+	}}}
+	if err := c.call(ctx, http.MethodPost, "/admin/upload", body, &resp); err != nil {
+		return "", fmt.Errorf("upload file %q: %w", name, err)
+	}
+	if len(resp.Data) == 0 || resp.Data[0].URL == "" {
+		return "", fmt.Errorf("upload file %q: rCTF returned no URL", name)
+	}
+	return resp.Data[0].URL, nil
+}
+
+// call sends one JSON request to an /api/v1 path.
+func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return fmt.Errorf("encode payload: %w", err)
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+"/api/v1"+path, body)
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-
-	var resp Response[any]
-	if err := c.do(req, &resp); err != nil {
-		return fmt.Errorf("update config: %w", err)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
-	return nil
+	return c.do(req, out)
 }
 
 // do sends the request with authentication headers and parses the JSON response.
