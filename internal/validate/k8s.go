@@ -64,8 +64,9 @@ func NodePortFor(cfg *config.Config, category string, port int) (int, error) {
 }
 
 // K8sResourceName builds the Kubernetes resource name for a challenge.
+// Slugs may contain "_", which Kubernetes names may not: it becomes "-".
 func K8sResourceName(eventSlug, category, slug string) string {
-	return strings.ToLower(fmt.Sprintf("mctf-%s-%s-%s", eventSlug, category, slug))
+	return K8sName(fmt.Sprintf("mctf-%s-%s-%s", eventSlug, category, slug))
 }
 
 // CheckK8sName reports why name is not usable as a Kubernetes Service /
@@ -79,4 +80,9 @@ func CheckK8sName(name string) error {
 		return fmt.Errorf("resource name %q is not a valid DNS-1123 label (lowercase a-z, 0-9 and '-', starting and ending alphanumeric)", name)
 	}
 	return nil
+}
+
+// K8sName maps a compose project name to its Kubernetes resource name.
+func K8sName(project string) string {
+	return strings.ReplaceAll(strings.ToLower(project), "_", "-")
 }

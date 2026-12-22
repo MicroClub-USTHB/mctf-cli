@@ -27,16 +27,39 @@ Diffs the local challenges against the CTFd API and creates (or, with
 deletes the matching CTFd challenge; `configure` sets `ctf_name`,
 `ctf_description`, `start` and `end`.
 
+Details worth knowing during an event:
+
+- **Waves.** Challenges of a wave above `event.current_wave` are synced
+  hidden (`current_wave: null` hides everything; without the key everything is
+  visible). To release a wave, raise `current_wave` and run
+  `mctf platform sync --update`.
+- **No half-published challenge.** A new challenge is created hidden, gets its
+  flags, hints and files, then becomes visible.
+- **Per-team flags** (`dynamic: true`) are registered by the instancer. Sync
+  never sends one and never deletes the instancer's.
+- **Scoring type.** CTFd cannot convert a challenge between static and dynamic
+  scoring. Dynamic to static is emulated (it stays `dynamic` with a constant
+  value). Static to dynamic is refused: `mctf platform unsync` it, which
+  deletes its solves, and sync again.
+- `challenge.links` are listed at the end of the description.
+
 ## rCTF
 
-For [rCTF](https://github.com/redpwn/rctf) platforms. Diffs local challenges against
-the rCTF API (`/api/v1/challs`) and plans creations, updates and skips:
+For [rCTF](https://github.com/redpwn/rctf) platforms. Uses the admin API; the
+token's user needs the `challsRead` and `challsWrite` permissions
+(`perms = 3`).
 
-- Authenticates using `Authorization: Bearer $MCTF_RCTF_TOKEN`.
-- `sync` creates or updates challenges via `PUT /api/v1/challs/:id`, mapping
-  metadata, scoring (`initial`, `min`, `decay`) and static flags.
-- `unsync` deletes the challenge via `DELETE /api/v1/challs/:id`.
-- `configure` pushes event name and start/end timestamps via `PATCH /api/v1/admin/config`.
+- `sync` creates challenges with `PUT /api/v1/admin/challs/:id` and uploads
+  assets with `/api/v1/admin/upload`. Existing challenges change only with
+  `--update`.
+- rCTF computes the score itself between `max` and `min`: dynamic scoring maps
+  to `initial` / `minimum` (`decay` is unused), static scoring to equal bounds.
+- rCTF has no hidden state, so a hidden challenge or an unreleased wave is not
+  sent. One already on rCTF is reported, not removed: use `unsync`.
+- rCTF takes one flag per challenge and has no per-team flags; a challenge with
+  only a `dynamic` flag is skipped.
+- `unsync` calls `DELETE /api/v1/admin/challs/:id`.
+- `configure` fails: rCTF reads its name and dates from its own config files.
 
 ## Generic webhook
 

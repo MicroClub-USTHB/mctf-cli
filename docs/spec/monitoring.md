@@ -18,8 +18,7 @@ mctf monitoring down          # `docker compose down`
 mctf monitoring down --volumes# also drop the prometheus/grafana data volumes
 ```
 
-`up` regenerates the stack files on every run from the current event config and
-challenge set, so scrape targets always match the deployed challenges. Edits to
+`up` regenerates the stack files on every run from the current event config. Edits to
 files under `monitoring/stack/` are overwritten — tune behavior through config
 instead (see below).
 
@@ -39,14 +38,12 @@ monitoring/stack/
 The stack's `prometheus.yml` scrapes:
 
 - **prometheus** itself (`localhost:<prometheus_port>`),
-- **cadvisor** (`cadvisor:8080`, over the compose network),
-- **one job per instanced challenge** with an `internal_port`, at
-  `host.docker.internal:<internal_port>`.
+- **cadvisor** (`cadvisor:8080`, over the compose network).
 
-Challenge jobs target `host.docker.internal` (mapped to the host gateway via
-`extra_hosts`) rather than `localhost`, so they are reachable from inside the
-Prometheus container. This is the stack-side resolution of the `localhost`
-limitation noted on the generate-side scrape config.
+Challenges have no job of their own: they do not serve Prometheus metrics, and
+an instance has no fixed address. cAdvisor reports the CPU, memory and network
+of every challenge container on the host. To know whether challenges are up, use
+`mctf status` (`--json` for scripts).
 
 ## Configuration
 

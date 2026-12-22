@@ -23,6 +23,9 @@ type ChallengeVars struct {
 	// "static" (default) leaves it commented; "service" writes a
 	// fixed-port deploy block; "instanced" writes a per-team block.
 	Archetype string
+
+	// Port is deploy.port for a service challenge.
+	Port int
 }
 
 // ChallengeOptions configures Challenge.
@@ -60,6 +63,10 @@ func Challenge(vars ChallengeVars, opts ChallengeOptions) (*Result, error) {
 	}
 	if vars.Difficulty == "" {
 		vars.Difficulty = "easy"
+	}
+
+	if vars.Archetype == "service" && vars.Port == 0 {
+		return nil, fmt.Errorf("port required for a service challenge")
 	}
 
 	target := filepath.Join(opts.EventRoot, opts.ChallengesDir, vars.Category, vars.Slug)
@@ -241,11 +248,10 @@ func deployBlock(v ChallengeVars) string {
 			"    retries: 3",
 		}, "\n")
 	default: // service
-		port := defaultServicePort(v.Category)
 		return strings.Join([]string{
 			"deploy:",
 			fmt.Sprintf("  subdomain: %q", subdomain),
-			fmt.Sprintf("  port: %d", port),
+			fmt.Sprintf("  port: %d", v.Port),
 			"  internal_port: 8000",
 			"  dynamic_instances: false",
 			"  tcp: false",
@@ -263,29 +269,6 @@ func deployBlock(v ChallengeVars) string {
 	}
 }
 
-// defaultServicePort returns a reasonable starting port within the
-// category's port range. Authors should adjust if they conflict.
-func defaultServicePort(category string) int {
-	switch category {
-	case "web":
-		return 10500
-	case "pwn":
-		return 11500
-	case "crypto":
-		return 12500
-	case "ai":
-		return 13500
-	case "misc":
-		return 14500
-	case "reverse":
-		return 15500
-	case "jailbreak":
-		return 16500
-	default:
-		return 14000
-	}
-}
-
 func rewriteCompose(body string, v ChallengeVars) string {
 	// Compose's top-level "name:" wants a DNS-label slug, not the display name.
 	body = reComposeName.ReplaceAllString(body, fmt.Sprintf(`${1}%s${2}`, v.Slug))
@@ -293,7 +276,7 @@ func rewriteCompose(body string, v ChallengeVars) string {
 		// A service publishes deploy.port literally (rule D001); the
 		// template's ${PORT_8000} mapping is the instanced form.
 		body = reComposeInstancedPort.ReplaceAllString(body,
-			fmt.Sprintf(`${1}"%d:8000"`, defaultServicePort(v.Category)))
+			fmt.Sprintf(`${1}"%d:8000"`, v.Port))
 	}
 	return body
 }

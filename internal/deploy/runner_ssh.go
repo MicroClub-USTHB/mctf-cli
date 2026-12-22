@@ -82,6 +82,11 @@ func (r *SSHRunner) Up(ctx context.Context, u Unit) error {
 	if err := r.runSSH(ctx, r.remoteComposeCommand(u, "up", false)); err != nil {
 		return fmt.Errorf("%s: remote compose up: %w", u.Challenge, err)
 	}
+	if t := probeTarget(u); t != "" {
+		if err := r.runSSH(ctx, probeScript(u)); err != nil {
+			return fmt.Errorf("%s: %s did not answer within %s: %w", u.Challenge, t, probeBudget, err)
+		}
+	}
 	return nil
 }
 
@@ -133,7 +138,10 @@ func (r *SSHRunner) remoteComposeCommand(u Unit, action string, volumes bool) st
 		// no healthcheck is declared). Without it, `up -d` returns the
 		// moment containers start, so a deploy can "succeed" while the
 		// service is still booting and players hit 502s.
-		args = append(args, "-d", "--wait")
+		args = append(args, "-d", "--wait", "--wait-timeout", waitTimeout)
+		if u.Build {
+			args = append(args, "--build")
+		}
 	}
 	if action == "down" && volumes {
 		args = append(args, "-v")
@@ -231,6 +239,15 @@ func (r *SSHRunner) runSSH(ctx context.Context, remoteCmd string) error {
 	cmd.Stdout = r.Stdout
 	cmd.Stderr = r.Stderr
 	return cmd.Run()
+}
+
+// Command builds the ssh process for one remote shell command, for
+// callers that handle its output themselves.
+func (r *SSHRunner) Command(ctx context.Context, remoteCmd string) (*exec.Cmd, error) {
+	if err := r.validate(); err != nil {
+		return nil, err
+	}
+	return exec.CommandContext(ctx, "ssh", append(r.sshBaseArgs(), remoteCmd)...), nil
 }
 
 func (r *SSHRunner) runSCP(ctx context.Context, localPath, remotePath string) error {

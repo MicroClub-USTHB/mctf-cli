@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -62,6 +63,20 @@ type Event struct {
 	WavesNumber int      `json:"waves_number,omitempty"`
 	CurrentWave *int     `json:"current_wave,omitempty"`
 	Scoring     *Scoring `json:"scoring,omitempty"`
+
+	// HideAll is set by Load when current_wave is explicitly null: no
+	// wave has been released yet. An absent current_wave leaves it false
+	// and releases every wave.
+	HideAll bool `json:"-"`
+}
+
+// WaveReleased reports whether challenges of the given wave are visible
+// to players under event.current_wave.
+func (e Event) WaveReleased(wave int) bool {
+	if e.HideAll {
+		return false
+	}
+	return e.CurrentWave == nil || wave <= *e.CurrentWave
 }
 
 // Scoring describes how points are awarded. Used as the per-event default
@@ -213,8 +228,22 @@ func Load(dir string) (*Config, error) {
 	if err := yaml.Unmarshal(jsonBytes, &c); err != nil {
 		return nil, fmt.Errorf("%s: decode: %w", path, err)
 	}
+	c.Event.HideAll = currentWaveIsNull(jsonBytes)
 	c.applyDefaults()
 	return &c, nil
+}
+
+// currentWaveIsNull reports whether event.current_wave is present and
+// null, which a *int cannot tell apart from absent.
+func currentWaveIsNull(jsonBytes []byte) bool {
+	var doc struct {
+		Event map[string]json.RawMessage `json:"event"`
+	}
+	if err := json.Unmarshal(jsonBytes, &doc); err != nil {
+		return false
+	}
+	v, ok := doc.Event["current_wave"]
+	return ok && string(v) == "null"
 }
 
 func (c *Config) applyDefaults() {

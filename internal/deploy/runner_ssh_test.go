@@ -65,7 +65,7 @@ func TestSSHRunner_RemoteChallengeDir(t *testing.T) {
 func TestSSHRunner_RemoteDirFollowsFolderName(t *testing.T) {
 	r := newTestSSHRunner()
 	u := Unit{ProjectName: "mctf-sample-event-ingress", Cwd: "/local/ingress/traefik", ComposeFile: "/local/ingress/traefik/docker-compose.yml"}
-	want := "cd '/opt/mctf/mctf-sample-event-ingress/traefik' && docker compose -p mctf-sample-event-ingress -f docker-compose.yml up -d --wait"
+	want := "cd '/opt/mctf/mctf-sample-event-ingress/traefik' && docker compose -p mctf-sample-event-ingress -f docker-compose.yml up -d --wait --wait-timeout 180"
 	if got := r.remoteComposeCommand(u, "up", false); got != want {
 		t.Fatalf("remoteComposeCommand = %q, want %q", got, want)
 	}
@@ -76,7 +76,7 @@ func TestSSHRunner_RemoteComposeCommandUp(t *testing.T) {
 	u := newTestUnit()
 
 	got := r.remoteComposeCommand(u, "up", false)
-	want := "cd '/opt/mctf/mctf-sample-event-misc-welcome/challenge' && PORT_8000=14000 docker compose -p mctf-sample-event-misc-welcome -f docker-compose.yml up -d --wait"
+	want := "cd '/opt/mctf/mctf-sample-event-misc-welcome/challenge' && PORT_8000=14000 docker compose -p mctf-sample-event-misc-welcome -f docker-compose.yml up -d --wait --wait-timeout 180"
 
 	if got != want {
 		t.Fatalf("remoteComposeCommand(up) = %q, want %q", got, want)
@@ -283,8 +283,8 @@ func TestSSHRunner_UpAppendsWait(t *testing.T) {
 	r := newTestSSHRunner()
 	u := newTestUnit()
 	got := r.remoteComposeCommand(u, "up", false)
-	if !strings.HasSuffix(got, " up -d --wait") {
-		t.Errorf("compose up command must end with `up -d --wait`, got: %q", got)
+	if !strings.HasSuffix(got, " up -d --wait --wait-timeout 180") {
+		t.Errorf("compose up command must end with `up -d --wait --wait-timeout 180`, got: %q", got)
 	}
 	// down should NOT carry --wait.
 	got = r.remoteComposeCommand(u, "down", false)

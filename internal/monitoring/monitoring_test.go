@@ -2,6 +2,7 @@ package monitoring
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,22 +10,8 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
 )
-
-func instancedChall(slug string, port int) *challenge.Challenge {
-	p := port
-	return &challenge.Challenge{
-		Slug:      slug,
-		Archetype: challenge.ArchetypeInstanced,
-		Manifest:  challenge.Manifest{Deploy: &challenge.DeployBlock{InternalPort: &p}},
-	}
-}
-
-func staticChall(slug string) *challenge.Challenge {
-	return &challenge.Challenge{Slug: slug, Archetype: challenge.ArchetypeStatic}
-}
 
 func TestOptionsFromConfig_Defaults(t *testing.T) {
 	got := OptionsFromConfig(nil)
@@ -71,59 +58,10 @@ func TestOptionsFromConfig_IgnoresWrongTypes(t *testing.T) {
 	}
 }
 
-func TestPrometheusConfig_InfraAndChallengeJobs(t *testing.T) {
-	challs := []*challenge.Challenge{
-		instancedChall("z", 8003),
-		staticChall("static"), // skipped
-		instancedChall("a", 8001),
-		{Slug: "noport", Archetype: challenge.ArchetypeInstanced}, // nil deploy, skipped
-	}
-	got := string(mustPrometheus(t, challs))
-
-	// Infra jobs always present, on in-container ports.
-	if !strings.Contains(got, `job_name: "prometheus"`) || !strings.Contains(got, "localhost:9090") {
-		t.Error("missing prometheus self-scrape job on in-container port 9090")
-	}
-	if !strings.Contains(got, `job_name: "cadvisor"`) || !strings.Contains(got, "cadvisor:8080") {
-		t.Error("missing cadvisor job/target")
-	}
-	// Global block present.
-	if !strings.Contains(got, "global:") || !strings.Contains(got, "scrape_interval: 15s") {
-		t.Error("missing global block")
-	}
-	// Challenge targets use the host gateway, not localhost.
-	if !strings.Contains(got, "host.docker.internal:8001") || !strings.Contains(got, "host.docker.internal:8003") {
-		t.Errorf("challenge targets should use host gateway:\n%s", got)
-	}
-	if strings.Contains(got, "localhost:8001") {
-		t.Error("challenge target must not use localhost (unreachable from container)")
-	}
-	// Static and port-less challenges are skipped.
-	if strings.Contains(got, `job_name: "static"`) || strings.Contains(got, `job_name: "noport"`) {
-		t.Error("non-scrapable challenges should be skipped")
-	}
-}
-
-func TestPrometheusConfig_SortedAndSelfPort(t *testing.T) {
-	got := string(mustPrometheus(t, []*challenge.Challenge{
-		instancedChall("z", 9), instancedChall("a", 8),
-	}))
-	// Self-scrape always targets the in-container port 9090, independent of
-	// any host-port override (targets resolve inside the container).
-	if !strings.Contains(got, "localhost:9090") {
-		t.Error("prometheus self-scrape must target in-container port 9090")
-	}
-	// "a" job must appear before "z" job.
-	if ai, zi := strings.Index(got, `job_name: "a"`), strings.Index(got, `job_name: "z"`); ai < 0 || zi < 0 || ai > zi {
-		t.Errorf("challenge jobs not sorted (a=%d z=%d)", ai, zi)
-	}
-}
-
 func TestComposeConfig_PinnedImagesAndWiring(t *testing.T) {
 	got := string(ComposeConfig(Options{PrometheusPort: 9090, GrafanaPort: 3000, CadvisorPort: 8081, GrafanaPassword: "pw", Retention: "7d"}))
 	for _, want := range []string{
 		prometheusImage, grafanaImage, cadvisorImage,
-		"host.docker.internal:host-gateway",
 		// Loopback only: cAdvisor and Prometheus have no auth and Grafana
 		// defaults to admin/admin, and Docker-published ports skip ufw.
 		`"127.0.0.1:9090:9090"`, `"127.0.0.1:3000:3000"`, `"127.0.0.1:8081:8080"`,
@@ -140,7 +78,7 @@ func TestComposeConfig_PinnedImagesAndWiring(t *testing.T) {
 
 func TestPlanAndWrite(t *testing.T) {
 	root := t.TempDir()
-	stack, err := Plan(&config.Config{}, root, []*challenge.Challenge{instancedChall("a", 8001)})
+	stack, err := Plan(&config.Config{}, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,22 +146,27 @@ func TestGrafanaDatasourceUIDMatchesDashboard(t *testing.T) {
 // the compose must declare the three stack services. Substring checks alone
 // would not catch an indentation bug that breaks the YAML.
 func TestRenderedYAMLIsValid(t *testing.T) {
-	prom, err := PrometheusConfig([]*challenge.Challenge{instancedChall("a", 8001)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	prom := PrometheusConfig()
 	var promDoc struct {
 		Global        map[string]any `json:"global"`
 		ScrapeConfigs []struct {
-			JobName string `json:"job_name"`
+			JobName       string `json:"job_name"`
+			StaticConfigs []struct {
+				Targets []string `json:"targets"`
+			} `json:"static_configs"`
 		} `json:"scrape_configs"`
 	}
 	if err := yaml.Unmarshal(prom, &promDoc); err != nil {
 		t.Fatalf("prometheus.yml is not valid YAML: %v\n%s", err, prom)
 	}
-	// prometheus + cadvisor + 1 challenge = 3 jobs.
-	if len(promDoc.ScrapeConfigs) != 3 {
-		t.Errorf("expected 3 scrape jobs, got %d", len(promDoc.ScrapeConfigs))
+	targets := map[string]string{}
+	for _, j := range promDoc.ScrapeConfigs {
+		targets[j.JobName] = j.StaticConfigs[0].Targets[0]
+	}
+	// In-container ports, and no job for challenges: it would be down forever.
+	want := map[string]string{"prometheus": "localhost:9090", "cadvisor": "cadvisor:8080"}
+	if !maps.Equal(targets, want) {
+		t.Errorf("scrape targets = %v, want %v", targets, want)
 	}
 	if promDoc.Global["scrape_interval"] != "15s" {
 		t.Errorf("global scrape_interval not parsed, got %v", promDoc.Global["scrape_interval"])
@@ -287,13 +230,4 @@ func TestOverviewDashboard_QueriesAreCadvisorRobust(t *testing.T) {
 	if strings.Count(dash, `"legendFormat": "{{container}}"`) != 2 {
 		t.Error("both panels should use the derived {{container}} legend")
 	}
-}
-
-func mustPrometheus(t *testing.T, challs []*challenge.Challenge) []byte {
-	t.Helper()
-	b, err := PrometheusConfig(challs)
-	if err != nil {
-		t.Fatalf("PrometheusConfig: %v", err)
-	}
-	return b
 }

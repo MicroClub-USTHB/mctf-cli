@@ -18,8 +18,6 @@ const (
 // Prometheus reads the rendered prometheus.yml; Grafana auto-provisions the
 // Prometheus datasource and the overview dashboard; cAdvisor exposes
 // per-container metrics by mounting the host's read-only cgroup/docker paths.
-// extra_hosts wires host.docker.internal to the host gateway so Prometheus
-// can scrape challenge services published on the host.
 func ComposeConfig(opts Options) []byte {
 	var b bytes.Buffer
 
@@ -42,8 +40,6 @@ func ComposeConfig(opts Options) []byte {
 	fmt.Fprintf(&b, "      - prometheus-data:/prometheus\n")
 	fmt.Fprintf(&b, "    ports:\n")
 	fmt.Fprintf(&b, "      - %q\n", fmt.Sprintf("127.0.0.1:%d:9090", opts.PrometheusPort))
-	fmt.Fprintf(&b, "    extra_hosts:\n")
-	fmt.Fprintf(&b, "      - %q\n", fmt.Sprintf("%s:host-gateway", HostGateway))
 
 	// cAdvisor
 	fmt.Fprintf(&b, "  cadvisor:\n")

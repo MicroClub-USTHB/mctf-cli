@@ -56,6 +56,7 @@ func (p *composePort) UnmarshalJSON(b []byte) error {
 // "127.0.0.1:14000:8000" are flattened to host="127.0.0.1:14000".
 func splitPortString(s string) (host string, container int) {
 	s = strings.TrimSpace(s)
+	s = strings.TrimSuffix(strings.TrimSuffix(s, "/tcp"), "/udp")
 	if i := strings.LastIndex(s, ":"); i >= 0 {
 		host = strings.TrimSpace(s[:i])
 		container, _ = strconv.Atoi(strings.TrimSpace(s[i+1:]))
@@ -100,6 +101,7 @@ type composeService struct {
 	Privileged bool          `json:"privileged"`
 	CapAdd     []string      `json:"cap_add"`
 	User       string        `json:"user"`
+	Container  string        `json:"container_name"`
 	Ports      []composePort `json:"ports"`
 }
 
@@ -143,7 +145,12 @@ func checkComposePorts(r *Report, c *challenge.Challenge, compose *composeShape,
 		return
 	}
 	d := c.Manifest.Deploy
-	for _, svc := range compose.Services {
+	for name, svc := range compose.Services {
+		// D010 — container names are unique on a host.
+		if c.Archetype == challenge.ArchetypeInstanced && svc.Container != "" {
+			r.Errorf("D010", manifestPath,
+				"service %s sets container_name: only one team could run an instance at a time — remove it", name)
+		}
 		for _, port := range svc.Ports {
 			if port.Container == 0 {
 				continue
@@ -186,8 +193,8 @@ func checkComposePorts(r *Report, c *challenge.Challenge, compose *composeShape,
 // isInstancerPortPattern reports whether the compose host side is the
 // expected ${PORT_<container>:-...} form (with any default value).
 func isInstancerPortPattern(host string, container int) bool {
-	want := fmt.Sprintf("${PORT_%d", container)
-	return strings.HasPrefix(host, want)
+	rest, ok := strings.CutPrefix(host, fmt.Sprintf("${PORT_%d", container))
+	return ok && rest != "" && strings.Contains(":-?}", rest[:1])
 }
 
 // SEC002 — privileged: true. Always warn; fail under the pro profile.

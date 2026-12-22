@@ -191,7 +191,7 @@ func TestDiff_SkipsExistingByDefault(t *testing.T) {
 
 func TestDiff_AllowUpdateProducesUpdate(t *testing.T) {
 	srv := newSyncFake(t, syncFakeState{
-		existing: []Challenge{{ID: 7, Name: "RSA Baby", Category: "crypto", Type: "standard"}},
+		existing: []Challenge{{ID: 7, Name: "RSA Baby", Category: "crypto", Type: "dynamic"}},
 		flags:    map[int][]Flag{7: {{ID: 1, Content: "mctf{x}", Data: "case_sensitive"}}},
 		tags:     map[int][]Tag{7: {{ID: 1, Value: "wave 1"}, {ID: 2, Value: "rsa"}, {ID: 3, Value: "math"}}},
 	})
@@ -491,6 +491,9 @@ type syncFakeState struct {
 	hints    map[int][]Hint
 	files    map[int][]File
 	nextID   int32
+
+	createdAs []string // state of each challenge at POST time
+	failFlags bool     // POST /flags answers 500
 }
 
 type syncFake struct {
@@ -536,6 +539,7 @@ func newSyncFake(t *testing.T, initial syncFakeState) *syncFake {
 			var in Challenge
 			_ = json.Unmarshal(body, &in)
 			in.ID = int(atomic.AddInt32(&state.nextID, 1))
+			state.createdAs = append(state.createdAs, in.State)
 			state.existing = append(state.existing, in)
 			writeEnvelope(w, in)
 		case method == "PATCH" && strings.HasPrefix(path, "/api/v1/challenges/"):
@@ -547,11 +551,24 @@ func newSyncFake(t *testing.T, initial syncFakeState) *syncFake {
 					state.existing[i].Name = patch.Name
 					state.existing[i].Category = patch.Category
 					state.existing[i].Description = patch.Description
+					state.existing[i].State = patch.State
 					writeEnvelope(w, state.existing[i])
 					return
 				}
 			}
 			http.Error(w, "not found", 404)
+		case method == "DELETE" && strings.HasPrefix(path, "/api/v1/challenges/"):
+			id := pathID(path)
+			kept := []Challenge{}
+			for _, c := range state.existing {
+				if c.ID != id {
+					kept = append(kept, c)
+				}
+			}
+			state.existing = kept
+			writeEnvelope(w, map[string]any{})
+		case method == "POST" && path == "/api/v1/flags" && state.failFlags:
+			w.WriteHeader(http.StatusInternalServerError)
 		case method == "GET" && strings.HasSuffix(path, "/flags"):
 			id := pathID(strings.TrimSuffix(path, "/flags"))
 			writeEnvelope(w, state.flags[id])
@@ -655,4 +672,111 @@ func pathID(path string) int {
 	var id int
 	_, _ = fmt.Sscanf(path[i+1:], "%d", &id)
 	return id
+}
+
+// A dynamic flag has no value. Pushed as an empty static flag, CTFd would
+// accept an empty submission.
+func TestPayloadFlags_SkipsDynamic(t *testing.T) {
+	c := sampleInstanced()
+	c.Manifest.Challenge.Flags = []challenge.Flag{{Dynamic: true, CaseSensitive: true}}
+	if got := PayloadFlags(c); len(got) != 0 {
+		t.Errorf("flags = %+v, want none", got)
+	}
+}
+
+func TestDiffFlags_KeepsInstancerFlagsAndDropsEmptyOnes(t *testing.T) {
+	have := []Flag{
+		{ID: 1, Content: "mctf{team1}", Data: "team:1|team_name:t1|spawned_by:p1|instance:abc"},
+		{ID: 2, Content: ""}, // pushed by older mctf versions
+		{ID: 3, Content: "mctf{x}"},
+	}
+	want := []Flag{{Content: "mctf{x}", Data: flagCaseSensitive}}
+	got := diffFlags(have, want)
+	if len(got) != 1 || got[0].Op != "delete" || got[0].Existing.ID != 2 {
+		t.Errorf("deltas = %+v, want only the empty flag deleted", got)
+	}
+}
+
+func TestDiffFlags_CaseChangeReplacesFlag(t *testing.T) {
+	got := diffFlags([]Flag{{ID: 1, Content: "a"}}, []Flag{{Content: "a", Data: flagCaseInsensitive}})
+	if len(got) != 2 || got[0].Op != "add" || got[1].Op != "delete" {
+		t.Errorf("deltas = %+v, want add then delete", got)
+	}
+}
+
+func TestBuildPayload_HidesUnreleasedWave(t *testing.T) {
+	one := 1
+	cfg := sampleConfig()
+	cfg.Event.CurrentWave = &one
+	if got := BuildPayload(cfg, sampleInstanced()).State; got != "hidden" { // wave 2
+		t.Errorf("wave 2 state = %q, want hidden", got)
+	}
+	if got := BuildPayload(cfg, sampleStatic()).State; got != "visible" { // wave 1
+		t.Errorf("wave 1 state = %q, want visible", got)
+	}
+}
+
+func TestApply_CreatesHiddenThenReveals(t *testing.T) {
+	srv := newSyncFake(t, syncFakeState{})
+	defer srv.close()
+	c := New(srv.URL, "tok")
+	plan, err := Diff(context.Background(), c, sampleConfig(), []*challenge.Challenge{sampleStatic()}, PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(context.Background(), c, plan); err != nil {
+		t.Fatal(err)
+	}
+	st := srv.snapshot()
+	if len(st.createdAs) != 1 || st.createdAs[0] != "hidden" || st.existing[0].State != "visible" {
+		t.Errorf("created as %v, final %q; want hidden then visible", st.createdAs, st.existing[0].State)
+	}
+}
+
+func TestApply_RemovesIncompleteChallenge(t *testing.T) {
+	srv := newSyncFake(t, syncFakeState{failFlags: true})
+	defer srv.close()
+	c := New(srv.URL, "tok")
+	plan, err := Diff(context.Background(), c, sampleConfig(), []*challenge.Challenge{sampleStatic()}, PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(context.Background(), c, plan); err == nil {
+		t.Fatal("expected the flag error")
+	}
+	if n := len(srv.snapshot().existing); n != 0 {
+		t.Errorf("%d challenge(s) left without a flag", n)
+	}
+}
+
+func TestDiffFiles_MatchesNamesSanitizedByCTFd(t *testing.T) {
+	for local, remote := range map[string]string{
+		"my file (1).txt": "my_file_1.txt",
+		"café.zip":        "cafe.zip",
+		"plain.tar.gz":    "plain.tar.gz",
+	} {
+		have := []File{{ID: 1, Location: "abc/" + remote, SHA1: "s"}}
+		want := []FileDelta{{Op: "add", WantedName: local, WantedSHA1: "s"}}
+		if got := diffFiles(have, want); len(got) != 0 {
+			t.Errorf("%s: deltas = %+v, want none", local, got)
+		}
+	}
+}
+
+func TestKeepType(t *testing.T) {
+	v, i, m, d := 77, 400, 50, 7
+	static := Challenge{Type: "standard", Value: &v}
+	if err := keepType(&static, Challenge{Type: "dynamic"}); err != nil {
+		t.Fatal(err)
+	}
+	if static.Type != "dynamic" || *static.Initial != 77 || *static.Minimum != 77 || static.Value != nil {
+		t.Errorf("static scoring on a dynamic challenge = %+v", static)
+	}
+	dyn := Challenge{Type: "dynamic", Initial: &i, Minimum: &m, Decay: &d}
+	if err := keepType(&dyn, Challenge{Type: "standard"}); err == nil {
+		t.Error("standard to dynamic must be refused, CTFd answers 500 half-way")
+	}
+	if err := keepType(&dyn, Challenge{Type: "dynamic"}); err != nil || dyn.Type != "dynamic" || *dyn.Initial != 400 {
+		t.Errorf("same type changed: %+v, %v", dyn, err)
+	}
 }

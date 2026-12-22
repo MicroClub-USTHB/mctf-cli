@@ -3,12 +3,16 @@ package rctf
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
@@ -79,121 +83,95 @@ func TestClient_AuthHeaderAndError(t *testing.T) {
 	}
 }
 
-func TestClient_CRUD(t *testing.T) {
-	var stored []Challenge
+// fakeRCTF follows the handlers of redpwn/rctf (server/api/admin).
+type fakeRCTF struct {
+	*httptest.Server
+	challs  map[string]Challenge
+	uploads map[string]string // name/sha256 -> url
+	puts    int
+}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-tok" {
-			w.WriteHeader(http.StatusUnauthorized)
+func newFakeRCTF(t *testing.T) *fakeRCTF {
+	t.Helper()
+	f := &fakeRCTF{challs: map[string]Challenge{}, uploads: map[string]string{}}
+	reply := func(w http.ResponseWriter, data any) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "good", "message": "ok", "data": data})
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/admin/challs", func(w http.ResponseWriter, _ *http.Request) {
+		out := []Challenge{}
+		for _, c := range f.challs {
+			out = append(out, c)
+		}
+		reply(w, out)
+	})
+	mux.HandleFunc("PUT /api/v1/admin/challs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Data *Challenge `json:"data"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Data == nil {
+			http.Error(w, `{"kind":"badBody"}`, http.StatusBadRequest)
 			return
 		}
-
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/challs":
-			_ = json.NewEncoder(w).Encode(Response[[]Challenge]{
-				Kind: "goodChallenges",
-				Data: stored,
-			})
-		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/v1/challs/"):
-			id := strings.TrimPrefix(r.URL.Path, "/api/v1/challs/")
-			var c Challenge
-			if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
-				w.WriteHeader(http.StatusBadRequest)
-				return
+		body.Data.ID = r.PathValue("id")
+		f.challs[body.Data.ID] = *body.Data
+		f.puts++
+		reply(w, body.Data)
+	})
+	mux.HandleFunc("DELETE /api/v1/admin/challs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		delete(f.challs, r.PathValue("id"))
+		reply(w, nil)
+	})
+	mux.HandleFunc("POST /api/v1/admin/upload/query", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Uploads []uploadQuery }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		out := []map[string]any{}
+		for _, u := range body.Uploads {
+			var link any // null when unknown
+			if v, ok := f.uploads[u.Name+"/"+u.SHA256]; ok {
+				link = v
 			}
-			c.ID = id
-			// replace or append
-			updated := false
-			for i := range stored {
-				if stored[i].ID == id {
-					stored[i] = c
-					updated = true
-					break
-				}
-			}
-			if !updated {
-				stored = append(stored, c)
-			}
-			_ = json.NewEncoder(w).Encode(Response[Challenge]{
-				Kind: "goodChallenge",
-				Data: c,
-			})
-		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/challs/"):
-			id := strings.TrimPrefix(r.URL.Path, "/api/v1/challs/")
-			newStored := stored[:0]
-			found := false
-			for _, c := range stored {
-				if c.ID == id {
-					found = true
-				} else {
-					newStored = append(newStored, c)
-				}
-			}
-			stored = newStored
-			if !found {
-				w.WriteHeader(http.StatusNotFound)
-				_ = json.NewEncoder(w).Encode(Response[any]{Kind: "badChallenge", Message: "Not found"})
-				return
-			}
-			_ = json.NewEncoder(w).Encode(Response[any]{Kind: "goodChallenge"})
-		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/admin/config":
-			var update AdminConfigUpdate
-			if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(Response[any]{Kind: "goodConfig"})
-		default:
-			w.WriteHeader(http.StatusNotFound)
+			out = append(out, map[string]any{"name": u.Name, "sha256": u.SHA256, "url": link})
 		}
-	}))
-	defer srv.Close()
+		reply(w, out)
+	})
+	mux.HandleFunc("POST /api/v1/admin/upload", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Files []uploadItem }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		out := []ChallengeFile{}
+		for _, u := range body.Files {
+			_, b64, _ := strings.Cut(u.Data, ";base64,")
+			raw, err := base64.StdEncoding.DecodeString(b64)
+			if err != nil {
+				http.Error(w, `{"kind":"badDataUri"}`, http.StatusBadRequest)
+				return
+			}
+			sum := fmt.Sprintf("%x", sha256.Sum256(raw))
+			f.uploads[u.Name+"/"+sum] = "/uploads/" + sum + "/" + u.Name
+			out = append(out, ChallengeFile{Name: u.Name, URL: f.uploads[u.Name+"/"+sum]})
+		}
+		reply(w, out)
+	})
+	f.Server = httptest.NewServer(mux)
+	t.Cleanup(f.Close)
+	return f
+}
 
-	client, err := NewClient(srv.URL, "test-tok")
+func syncTo(t *testing.T, f *fakeRCTF, req platform.SyncRequest) string {
+	t.Helper()
+	p, err := NewPlatform(f.URL, "tok")
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	ctx := context.Background()
-
-	// 1. Put challenge
-	created, err := client.PutChallenge(ctx, "web-test", Challenge{
-		Name:        "Test Web",
-		Description: "A web challenge",
-		Category:    "web",
-		Initial:     100,
-	})
-	if err != nil {
-		t.Fatalf("PutChallenge failed: %v", err)
+	var out bytes.Buffer
+	req.Out = &out
+	if req.Config == nil {
+		req.Config = &config.Config{Event: config.Event{Slug: "e"}}
 	}
-	if created.ID != "web-test" || created.Name != "Test Web" {
-		t.Errorf("created = %+v", created)
+	if err := p.Sync(context.Background(), req); err != nil {
+		t.Fatalf("Sync: %v", err)
 	}
-
-	// 2. List challenges
-	list, err := client.ListChallenges(ctx)
-	if err != nil {
-		t.Fatalf("ListChallenges failed: %v", err)
-	}
-	if len(list) != 1 || list[0].ID != "web-test" {
-		t.Errorf("list = %+v", list)
-	}
-
-	// 3. Configure
-	nowMs := time.Now().UnixMilli()
-	if err := client.Configure(ctx, ConfigMeta{Name: "CTF 2026", StartTime: &nowMs}); err != nil {
-		t.Fatalf("Configure failed: %v", err)
-	}
-
-	// 4. Delete challenge
-	if err := client.DeleteChallenge(ctx, "web-test"); err != nil {
-		t.Fatalf("DeleteChallenge failed: %v", err)
-	}
-
-	// 5. Delete not found
-	if err := client.DeleteChallenge(ctx, "web-test"); err == nil {
-		t.Error("expected error deleting non-existent challenge, got nil")
-	}
+	return out.String()
 }
 
 func sampleChall(category, slug, name, desc string, points int, flags ...string) *challenge.Challenge {
@@ -221,120 +199,57 @@ func sampleChall(category, slug, name, desc string, points int, flags ...string)
 	}
 }
 
-func TestPlatform_Sync_CreateUpdateSkip(t *testing.T) {
-	var remoteCalls []string
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		remoteCalls = append(remoteCalls, r.Method+" "+r.URL.Path)
-
-		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/challs" {
-			// Initially remote has web-pasteur up to date, and pwn-bof with old description
-			pasteur := buildChallengePayload(nil, sampleChall("web", "pasteur", "Pasteur", "old web", 100, "flag{pasteur}"), "web-pasteur")
-			bofOld := buildChallengePayload(nil, sampleChall("pwn", "bof", "BOF", "initial bof", 100, "flag{old}"), "pwn-bof")
-
-			_ = json.NewEncoder(w).Encode(Response[[]Challenge]{
-				Kind: "goodChallenges",
-				Data: []Challenge{pasteur, bofOld},
-			})
-			return
-		}
-
-		if r.Method == http.MethodPut {
-			var c Challenge
-			_ = json.NewDecoder(r.Body).Decode(&c)
-			_ = json.NewEncoder(w).Encode(Response[Challenge]{
-				Kind: "goodChallenge",
-				Data: c,
-			})
-			return
-		}
-
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	plat, err := NewPlatform(srv.URL, "tok")
-	if err != nil {
+func TestSync_CreateThenUpdateOnlyOnRequest(t *testing.T) {
+	f := newFakeRCTF(t)
+	c := sampleChall("web", "pasteur", "Pasteur", "v1", 100, "flag{1}")
+	c.AssetsDir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(c.AssetsDir, "a.zip"), []byte("one"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	req := platform.SyncRequest{Challenges: []*challenge.Challenge{c}}
 
-	challs := []*challenge.Challenge{
-		sampleChall("web", "pasteur", "Pasteur", "old web", 100, "flag{pasteur}"), // unchanged -> skip
-		sampleChall("pwn", "bof", "BOF", "updated bof", 100, "flag{new}"),         // changed -> update
-		sampleChall("crypto", "rsa", "RSA", "brand new rsa", 200, "flag{rsa}"),    // absent -> create
+	req.DryRun = true
+	syncTo(t, f, req)
+	if f.puts != 0 || len(f.uploads) != 0 {
+		t.Fatalf("dry-run wrote to rCTF: %d puts, %d uploads", f.puts, len(f.uploads))
 	}
+	req.DryRun = false
 
-	var buf bytes.Buffer
-	req := platform.SyncRequest{
-		Config:      &config.Config{Event: config.Event{Slug: "test-event"}},
-		Challenges:  challs,
-		AllowUpdate: false,
-		DryRun:      false,
-		Out:         &buf,
-	}
-
-	ctx := context.Background()
-	if err := plat.Sync(ctx, req); err != nil {
-		t.Fatalf("Sync failed: %v", err)
+	syncTo(t, f, req)
+	got := f.challs["web-pasteur"]
+	if got.Flag != "flag{1}" || got.Points != (Points{Max: 100, Min: 100}) || len(got.Files) != 1 || got.Files[0].URL == "" {
+		t.Fatalf("created = %+v", got)
 	}
 
-	output := buf.String()
-	if !strings.Contains(output, "skip    web/pasteur") {
-		t.Errorf("output should skip web/pasteur:\n%s", output)
+	if out := syncTo(t, f, req); f.puts != 1 || !strings.Contains(out, "up to date") {
+		t.Errorf("unchanged challenge written again (%d puts):\n%s", f.puts, out)
 	}
-	if !strings.Contains(output, "update  pwn/bof") {
-		t.Errorf("output should update pwn/bof:\n%s", output)
+
+	c.Manifest.Challenge.Description = "v2"
+	if out := syncTo(t, f, req); f.puts != 1 || !strings.Contains(out, "--update") {
+		t.Errorf("changed without --update (%d puts):\n%s", f.puts, out)
 	}
-	if !strings.Contains(output, "create  crypto/rsa") {
-		t.Errorf("output should create crypto/rsa:\n%s", output)
-	}
-	if !strings.Contains(output, "applied 2 action(s)") {
-		t.Errorf("output should report 2 applied actions:\n%s", output)
+	req.AllowUpdate = true
+	syncTo(t, f, req)
+	if !strings.HasPrefix(f.challs["web-pasteur"].Description, "v2") {
+		t.Error("--update did not apply the change")
 	}
 }
 
-func TestPlatform_Sync_DryRun(t *testing.T) {
-	putCount := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			_ = json.NewEncoder(w).Encode(Response[[]Challenge]{
-				Kind: "goodChallenges",
-				Data: []Challenge{},
-			})
-			return
-		}
-		if r.Method == http.MethodPut {
-			putCount++
-		}
-	}))
-	defer srv.Close()
-
-	plat, err := NewPlatform(srv.URL, "tok")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	challs := []*challenge.Challenge{
-		sampleChall("web", "pasteur", "Pasteur", "desc", 100, "flag{1}"),
-	}
-
-	var buf bytes.Buffer
-	req := platform.SyncRequest{
-		Config:     &config.Config{Event: config.Event{Slug: "test-event"}},
-		Challenges: challs,
-		DryRun:     true,
-		Out:        &buf,
-	}
-
-	if err := plat.Sync(context.Background(), req); err != nil {
-		t.Fatalf("Sync dry-run failed: %v", err)
-	}
-
-	if putCount != 0 {
-		t.Errorf("expected 0 PUT requests in dry run, got %d", putCount)
-	}
-	if !strings.Contains(buf.String(), "create  web/pasteur") {
-		t.Errorf("expected plan output in dry run, got:\n%s", buf.String())
+func TestSync_NeverPublishesHiddenOrFlaglessChallenges(t *testing.T) {
+	f := newFakeRCTF(t)
+	hidden := sampleChall("web", "hidden", "Hidden", "d", 100, "flag{1}")
+	hidden.Manifest.Challenge.ForceHidden = true
+	later := sampleChall("web", "later", "Later", "d", 100, "flag{2}")
+	later.Manifest.Challenge.Wave = 2
+	dynamic := sampleChall("web", "dyn", "Dyn", "d", 100)
+	one := 1
+	out := syncTo(t, f, platform.SyncRequest{
+		Config:     &config.Config{Event: config.Event{Slug: "e", CurrentWave: &one}},
+		Challenges: []*challenge.Challenge{hidden, later, dynamic},
+	})
+	if len(f.challs) != 0 {
+		t.Errorf("published %v:\n%s", f.challs, out)
 	}
 }
 
@@ -378,92 +293,35 @@ func TestPlatform_Sync_JSON(t *testing.T) {
 	}
 }
 
-func TestPlatform_Unsync(t *testing.T) {
-	deletedID := ""
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/challs" {
-			_ = json.NewEncoder(w).Encode(Response[[]Challenge]{
-				Kind: "goodChallenges",
-				Data: []Challenge{
-					{ID: "web-pasteur", Name: "Pasteur", Category: "web"},
-				},
-			})
-			return
-		}
-		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/challs/") {
-			deletedID = strings.TrimPrefix(r.URL.Path, "/api/v1/challs/")
-			_ = json.NewEncoder(w).Encode(Response[any]{Kind: "goodChallenge"})
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-
-	plat, err := NewPlatform(srv.URL, "tok")
+func TestUnsync(t *testing.T) {
+	f := newFakeRCTF(t)
+	f.challs["web-pasteur"] = Challenge{ID: "web-pasteur", Name: "Pasteur", Category: "web"}
+	p, err := NewPlatform(f.URL, "tok")
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	ctx := context.Background()
-
-	// 1. Resolve target
-	target, err := plat.ResolveUnsync(ctx, "web", "pasteur", "Pasteur")
+	target, err := p.ResolveUnsync(ctx, "web", "pasteur", "Pasteur")
 	if err != nil {
-		t.Fatalf("ResolveUnsync failed: %v", err)
+		t.Fatal(err)
 	}
-	if target.ID != "web-pasteur" {
-		t.Errorf("target.ID = %q, want web-pasteur", target.ID)
+	if err := p.Unsync(ctx, target); err != nil {
+		t.Fatal(err)
 	}
-
-	// 2. Unsync
-	if err := plat.Unsync(ctx, target); err != nil {
-		t.Fatalf("Unsync failed: %v", err)
+	if len(f.challs) != 0 {
+		t.Error("challenge not deleted")
 	}
-	if deletedID != "web-pasteur" {
-		t.Errorf("deletedID = %q, want web-pasteur", deletedID)
-	}
-
-	// 3. Resolve not found
-	_, err = plat.ResolveUnsync(ctx, "pwn", "missing", "Missing")
-	if err == nil || !strings.Contains(err.Error(), "no rCTF challenge matched") {
-		t.Errorf("expected not found error, got: %v", err)
+	if _, err := p.ResolveUnsync(ctx, "pwn", "missing", "Missing"); err == nil {
+		t.Error("expected not found")
 	}
 }
 
-func TestPlatform_Configure(t *testing.T) {
-	var receivedConfig AdminConfigUpdate
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPatch && r.URL.Path == "/api/v1/admin/config" {
-			_ = json.NewDecoder(r.Body).Decode(&receivedConfig)
-			_ = json.NewEncoder(w).Encode(Response[any]{Kind: "goodConfig"})
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	plat, err := NewPlatform(srv.URL, "tok")
+func TestConfigure_IsUnsupported(t *testing.T) {
+	p, err := NewPlatform("https://rctf.example", "tok")
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	err = plat.Configure(context.Background(), platform.EventConfig{
-		Name:        "Test CTF",
-		Description: "A great CTF",
-		StartAt:     "2026-11-12T10:00:00Z",
-		EndAt:       "2026-11-13T10:00:00Z",
-	})
-	if err != nil {
-		t.Fatalf("Configure failed: %v", err)
-	}
-
-	if receivedConfig.Meta.Name != "Test CTF" {
-		t.Errorf("Name = %q, want Test CTF", receivedConfig.Meta.Name)
-	}
-	if receivedConfig.Meta.StartTime == nil || *receivedConfig.Meta.StartTime == 0 {
-		t.Errorf("StartTime is nil or 0")
-	}
-	if receivedConfig.Meta.EndTime == nil || *receivedConfig.Meta.EndTime == 0 {
-		t.Errorf("EndTime is nil or 0")
+	if err := p.Configure(context.Background(), platform.EventConfig{Name: "x"}); err == nil {
+		t.Error("rCTF has no config API, Configure must not report success")
 	}
 }

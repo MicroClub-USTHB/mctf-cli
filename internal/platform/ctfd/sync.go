@@ -8,8 +8,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"time"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
@@ -98,10 +102,10 @@ func BuildPayload(cfg *config.Config, c *challenge.Challenge) Challenge {
 	out := Challenge{
 		Name:        m.Challenge.Name,
 		Category:    m.Challenge.Category,
-		Description: platform.DescriptionWithAuthor(m.Challenge.Description, m.Challenge.Author),
+		Description: platform.Description(c),
 		State:       "visible",
 	}
-	if m.Challenge.ForceHidden {
+	if platform.Hidden(cfg, c) {
 		out.State = "hidden"
 	}
 
@@ -120,13 +124,18 @@ func BuildPayload(cfg *config.Config, c *challenge.Challenge) Challenge {
 	return out
 }
 
-// PayloadFlags returns the CTFd Flag list a manifest wants.
+// PayloadFlags returns the CTFd Flag list a manifest wants. Dynamic
+// flags have no value to push: the instancer registers one per team.
+// Pushing them would create an empty flag that accepts an empty answer.
 func PayloadFlags(c *challenge.Challenge) []Flag {
 	var out []Flag
 	for _, f := range c.Manifest.Challenge.Flags {
-		flag := Flag{Type: "static", Content: f.Flag}
+		if f.Flag == "" {
+			continue
+		}
+		flag := Flag{Type: "static", Content: f.Flag, Data: flagCaseInsensitive}
 		if f.CaseSensitive {
-			flag.Data = "case_sensitive"
+			flag.Data = flagCaseSensitive
 		}
 		out = append(out, flag)
 	}
@@ -189,6 +198,26 @@ func hashFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// keepType adapts an update to the type the challenge has on CTFd. CTFd
+// stores the two types in different tables and a PATCH cannot convert one
+// into the other: it answers 500 with the change half applied.
+func keepType(want *Challenge, existing Challenge) error {
+	switch {
+	case existing.Type == want.Type:
+		return nil
+	case existing.Type == "dynamic" && want.Type == "standard":
+		// A dynamic challenge that decays from its value to the same value
+		// is a static one.
+		one := 1
+		want.Type = "dynamic"
+		want.Initial, want.Minimum, want.Decay = want.Value, want.Value, &one
+		want.Value = nil
+		return nil
+	default:
+		return fmt.Errorf("CTFd cannot turn a %q challenge into %q: remove it with `mctf platform unsync` (this deletes its solves) and sync again, or keep static scoring", existing.Type, want.Type)
+	}
+}
+
 // PayloadHints returns the CTFd Hint list a manifest wants.
 func PayloadHints(c *challenge.Challenge) []Hint {
 	var out []Hint
@@ -208,7 +237,7 @@ func Diff(ctx context.Context, c *Client, cfg *config.Config, challs []*challeng
 	}
 	byKey := map[string]Challenge{}
 	for _, ec := range existing {
-		byKey[challengeKey(ec.Category, ec.Name)] = ec
+		byKey[Key(ec.Category, ec.Name)] = ec
 	}
 
 	var items []Item
@@ -224,7 +253,7 @@ func Diff(ctx context.Context, c *Client, cfg *config.Config, challs []*challeng
 		}
 
 		payload := BuildPayload(cfg, ch)
-		key := challengeKey(payload.Category, payload.Name)
+		key := Key(payload.Category, payload.Name)
 
 		if ec, ok := byKey[key]; ok {
 			if !opts.AllowUpdate {
@@ -237,6 +266,9 @@ func Diff(ctx context.Context, c *Client, cfg *config.Config, challs []*challeng
 					challengePtr: ch,
 				})
 				continue
+			}
+			if err := keepType(&payload, ec); err != nil {
+				return nil, fmt.Errorf("%s/%s: %w", ch.CategoryDir, ch.Slug, err)
 			}
 			// Update path: compute deltas for flags/tags/hints/files.
 			flagDeltas, tagDeltas, hintDeltas, fileDeltas, err := childDeltas(ctx, c, ec.ID, ch)
@@ -282,18 +314,11 @@ func Apply(ctx context.Context, c *Client, plan *Plan) (int, error) {
 		case ActionSkip:
 			continue
 		case ActionCreate:
-			created, err := c.CreateChallenge(ctx, item.Payload)
-			if err != nil {
-				return applied, fmt.Errorf("%s: create challenge: %w", item.Slug, err)
-			}
-			if err := applyChildResources(ctx, c, created.ID, item); err != nil {
+			if err := applyCreate(ctx, c, item); err != nil {
 				return applied, err
 			}
 		case ActionUpdate:
-			if _, err := c.UpdateChallenge(ctx, item.ExistingID, item.Payload); err != nil {
-				return applied, fmt.Errorf("%s: update challenge: %w", item.Slug, err)
-			}
-			if err := applyChildResources(ctx, c, item.ExistingID, item); err != nil {
+			if err := applyUpdate(ctx, c, item); err != nil {
 				return applied, err
 			}
 		}
@@ -302,11 +327,61 @@ func Apply(ctx context.Context, c *Client, plan *Plan) (int, error) {
 	return applied, nil
 }
 
+// applyCreate creates the challenge hidden, attaches its flags, tags,
+// hints and files, and only then makes it visible, so players never see
+// a half-made challenge. If a step fails the challenge is deleted, so
+// the next sync creates it again instead of skipping it as existing.
+func applyCreate(ctx context.Context, c *Client, item Item) error {
+	payload := item.Payload
+	payload.State = "hidden"
+	created, err := c.CreateChallenge(ctx, payload)
+	if err != nil {
+		return fmt.Errorf("%s: create challenge: %w", item.Slug, err)
+	}
+	err = applyChildResources(ctx, c, created.ID, item)
+	if err == nil && item.Payload.State != "hidden" {
+		if _, uerr := c.UpdateChallenge(ctx, created.ID, item.Payload); uerr != nil {
+			err = fmt.Errorf("%s: make challenge visible: %w", item.Slug, uerr)
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	// Clean up even when ctx was canceled (Ctrl-C mid-sync).
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if derr := c.DeleteChallenge(cctx, created.ID); derr != nil {
+		return fmt.Errorf("%w (the incomplete challenge id=%d could not be deleted: %v; re-run with --update)", err, created.ID, derr)
+	}
+	return err
+}
+
+// applyUpdate reconciles an existing challenge. One that ends up visible
+// gets its flags and files before its fields, so releasing a wave never
+// exposes stale content; one that ends up hidden is hidden first.
+func applyUpdate(ctx context.Context, c *Client, item Item) error {
+	fields := func() error {
+		if _, err := c.UpdateChallenge(ctx, item.ExistingID, item.Payload); err != nil {
+			return fmt.Errorf("%s: update challenge: %w", item.Slug, err)
+		}
+		return nil
+	}
+	children := func() error { return applyChildResources(ctx, c, item.ExistingID, item) }
+	first, second := children, fields
+	if item.Payload.State == "hidden" {
+		first, second = fields, children
+	}
+	if err := first(); err != nil {
+		return err
+	}
+	return second()
+}
+
 func applyChildResources(ctx context.Context, c *Client, challengeID int, item Item) error {
 	for _, fd := range item.Flags {
 		switch fd.Op {
 		case "add":
-			cs := fd.Wanted.Data == "case_sensitive"
+			cs := fd.Wanted.Data != flagCaseInsensitive
 			if _, err := c.AddFlag(ctx, challengeID, fd.Wanted.Content, cs); err != nil {
 				return fmt.Errorf("%s: add flag: %w", item.Slug, err)
 			}
@@ -394,6 +469,25 @@ func childDeltas(ctx context.Context, c *Client, existingID int, ch *challenge.C
 	return flagDeltas, tagDeltas, hintDeltas, fileDeltas, nil
 }
 
+// remoteName is the name CTFd stores an upload under: it runs every
+// filename through werkzeug's secure_filename, so "my file (1).txt"
+// becomes "my_file_1.txt". Comparing raw names would re-upload such an
+// asset on every sync.
+func remoteName(name string) string {
+	var ascii strings.Builder
+	for _, r := range norm.NFKD.String(name) {
+		if r < 0x80 {
+			ascii.WriteRune(r)
+		}
+	}
+	s := strings.ReplaceAll(ascii.String(), "/", " ")
+	s = strings.Join(strings.Fields(s), "_")
+	s = reUnsafeName.ReplaceAllString(s, "")
+	return strings.Trim(s, "._")
+}
+
+var reUnsafeName = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
+
 // diffFiles matches local assets to CTFd-side files by basename, then
 // by content hash. A file present on both sides whose local SHA1
 // differs from the CTFd-side sha1sum is re-uploaded (delete the stale
@@ -403,12 +497,12 @@ func childDeltas(ctx context.Context, c *Client, existingID int, ch *challenge.C
 func diffFiles(have []File, want []FileDelta) []FileDelta {
 	wantIdx := map[string]FileDelta{}
 	for _, f := range want {
-		wantIdx[f.WantedName] = f
+		wantIdx[remoteName(f.WantedName)] = f
 	}
 	haveIdx := map[string]File{}
 	var out []FileDelta
 	for _, f := range have {
-		name := f.Basename()
+		name := remoteName(f.Basename())
 		if _, dup := haveIdx[name]; dup {
 			// Same name attached twice (left by older mctf builds that
 			// never saw remote files): keep one, drop the extra copy.
@@ -457,14 +551,23 @@ func fileSortKey(d FileDelta) string {
 	return "a:" + d.WantedName
 }
 
+// diffFlags matches flags by content and case handling. Flags the
+// instancer registered for a team are left alone: deleting them would
+// make every running instance unsolvable.
 func diffFlags(have, want []Flag) []FlagDelta {
+	ident := func(f Flag) string {
+		return fmt.Sprintf("%t|%s", f.Data == flagCaseInsensitive, f.Content)
+	}
 	wantIdx := map[string]Flag{}
 	for _, f := range want {
-		wantIdx[f.Content+"|"+f.Data] = f
+		wantIdx[ident(f)] = f
 	}
 	haveIdx := map[string]Flag{}
 	for _, f := range have {
-		haveIdx[f.Content+"|"+f.Data] = f
+		if instancerOwned(f) {
+			continue
+		}
+		haveIdx[ident(f)] = f
 	}
 	var out []FlagDelta
 	// Add what's wanted-but-missing.
@@ -487,6 +590,12 @@ func diffFlags(have, want []Flag) []FlagDelta {
 		return ki < kj
 	})
 	return out
+}
+
+// instancerOwned reports whether mctf-instancer created the flag. It
+// stores "team:<id>|...|instance:<id>" (or "user:<id>|instance:<id>").
+func instancerOwned(f Flag) bool {
+	return strings.Contains(f.Data, "instance:")
 }
 
 func flagKey(w, e *Flag) string {
@@ -610,7 +719,8 @@ func wantHintDeltas(hs []Hint) []HintDelta {
 	return out
 }
 
-func challengeKey(category, name string) string {
+// Key identifies a challenge across the event and CTFd, whatever the case.
+func Key(category, name string) string {
 	return strings.ToLower(category) + "::" + strings.ToLower(name)
 }
 

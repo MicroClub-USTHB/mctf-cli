@@ -70,8 +70,8 @@ func TestIngress_RunsFromPersistentRoot(t *testing.T) {
 		t.Fatalf("ups = %+v", r.ups)
 	}
 	u := r.ups[0]
-	if want := filepath.Join(root, ingress.Dir); u.Cwd != want || !u.Wait {
-		t.Errorf("Cwd = %q (want %q), Wait = %v", u.Cwd, want, u.Wait)
+	if want := filepath.Join(root, ingress.Dir); u.Cwd != want {
+		t.Errorf("Cwd = %q (want %q)", u.Cwd, want)
 	}
 	for _, f := range []string{"traefik.yml", "docker-compose.yml", filepath.Join("dynamic", "dynamic.yml")} {
 		if _, err := os.Stat(filepath.Join(u.Cwd, f)); err != nil {

@@ -46,7 +46,7 @@ All features below are merged into `develop` and pass CI. Not yet released to `m
 
 - **`fix(kubernetes)`: deterministic NodePort mapping** — TCP challenges now expose `nodePort = node_port_base + (deploy.port − category range min)` (new `deploy.kubernetes.node_port_base`, default `30000`) instead of reusing `deploy.port`, which fell outside the stock `30000–32767` NodePort range. New rules `K001`/`K002`/`K003` (NodePort mapping, DNS-1123 name ≤ 63 chars, NodePort collisions).
 - **`fix(deploy)`: kubernetes mode shares the deploy lock** — `mctf deploy --mode kubernetes` takes `.mctf/deploy.lock` (now created atomically with `O_EXCL`), rejects `--rollback`, validates `--mode` (`docker|ssh|kubernetes`, no silent ignore of docker/ssh overrides) and no longer mutates the loaded config.
-- **`feat(kubernetes)`: pod security hardening** — Deployments now enforce `automountServiceAccountToken: false`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]` (with opt-in capabilities via `deploy.security_opts.allow_caps`), and `seccompProfile: RuntimeDefault`.
+- **`feat(kubernetes)`: pod security hardening** — Deployments now enforce `automountServiceAccountToken: false`, `allowPrivilegeEscalation: false`, opt-in capabilities via `deploy.security_opts.allow_caps`, and `seccompProfile: RuntimeDefault`.
 - **`feat(kubernetes)`: TCP probes & startupProbe** — Added support for `type: tcp` socket probes, separate probe objects, and automatic `startupProbe` generation to eliminate CrashLoopBackOffs during slow startup.
 - **`feat(kubernetes)`: auto-namespace & rollout status wait** — `KubeRunner` now automatically creates missing namespaces idempotently and waits for deployment rollouts (`kubectl rollout status`) before reporting deployment success.
 
@@ -63,6 +63,22 @@ All features below are merged into `develop` and pass CI. Not yet released to `m
 
 ### Fixes & Refactors
 
+- `feat(instance)`: `mctf instance export` and `mctf instance link` connect an event to mctf-instancer; `spawn`, `flag` and `solve --against-instance` now match its real admin API, and `extend` says it is unsupported there. New guide: `docs/spec/instancer.md`.
+- `fix(generate)`: instancer ids only use `a-z`, `0-9` and `-` (at most 45 characters), since they end up in hostnames and compose project names. `instance.toml` sets `disable_dynamic_flags` for static flags.
+- `feat(platform)`: `event.current_wave` is honored: later waves are synced hidden. `challenge.links` appear in the description.
+- `fix(platform)`: CTFd challenges are created hidden and revealed once complete; case-insensitive flags work; per-team flags registered by the instancer survive a sync; file names CTFd rewrites no longer cause a re-upload every time; a change of scoring type no longer breaks the challenge with a 500.
+- `fix(rctf)`: use the admin API (`/api/v1/admin/challs`). The previous routes do not exist. Assets are uploaded, `--update` is required to overwrite, hidden and flagless challenges are not published, and `configure` reports that rCTF has no such API.
+- `fix(deploy)`: `mctf deploy` validates the selected challenges first (`--skip-validation` to override), rebuilds changed sources without a registry, waits for `deploy.healthcheck` to answer, gives up on a challenge that keeps restarting after 180 s, deploys the others when one fails, and still starts the ingress. `down` also carries on past a failure.
+- `fix(deploy)`: the deploy lock is an OS lock, released when the process dies, and names its holder (#81).
+- `fix(build)`: every service with a `build` section gets its own image (`<event>-<category>-<slug>-<service>`); only one was built before.
+- `fix(kubernetes)`: `_` in slugs becomes `-` (#82); compose files with several services are refused (`K004`) instead of deploying one of them; a built service runs the registry image.
+- `fix(discover)`: a broken manifest stops `deploy`, `build` and `platform sync`; read-only commands warn. It used to be dropped silently.
+- `fix(status)`: `status` and `logs` follow `deploy.mode` (docker, ssh, kubernetes), and a crashed or unhealthy container is no longer hidden by a running one.
+- `fix(infra)`: Ctrl-C lets Terraform stop cleanly and save its state. Prompts react to Ctrl-C.
+- `fix(instancer)`: a client disconnecting no longer aborts a spawn; expired instances are not handed out again; orphan containers are removed; `reap` keeps the record of an instance it could not stop; limits written as `deploy.resources.limits` no longer conflict.
+- `fix(monitoring)`: drop the scrape jobs of instanced challenges, which could never be up.
+- `fix(scaffold)`: the template's healthcheck uses `127.0.0.1` (`localhost` made every new service unhealthy), and each new service gets a free port.
+- `feat(validate)`: new rules `U005`, `D010`, `K004` and `W013`; `SEC001` ignores static challenges.
 - `fix(connection)`: one function (`internal/connection`) now builds the player-facing address for CTFd/webhook/rCTF sync, the generated CTFd manifest, `info`, `status` and the solver's `URL`. They disagreed, and sync sent `https://<sub>.<domain>:<port>`, which cannot work because published ports serve plain HTTP. HTTP services are now `https://<sub>.<domain>` behind the ingress or in kubernetes mode, and `http://<sub>.<domain>:<port>` otherwise. TCP services are `nc <sub>.<domain> <port>`; the generated manifest used to give `<domain>:<port>`, without the subdomain.
 - `fix(platform)`: `platform configure` sends CTFd `start` / `end` as Unix seconds. RFC 3339 strings made every CTFd API request answer 500 until the configs were reset.
 - `fix(platform)`: CTFd requests always declare `Content-Type: application/json`; without it CTFd redirected token-authenticated GETs to its HTML login page, so `platform sync` and `unsync` failed on a real instance.

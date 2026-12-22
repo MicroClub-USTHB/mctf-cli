@@ -109,7 +109,7 @@ var platformSyncCmd = &cobra.Command{
 			return err
 		}
 
-		challs, _, err := challenge.Discover(flagDir, cfg.ChallengesDir)
+		challs, err := discoverStrict(flagDir, cfg, flagSyncCat, flagSyncSlug)
 		if err != nil {
 			return err
 		}

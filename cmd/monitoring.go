@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/monitoring"
 )
 
@@ -21,12 +21,11 @@ var monitoringCmd = &cobra.Command{
 	Short: "Bring up the Prometheus + Grafana + cAdvisor observability stack",
 	Long: `Renders and runs the MCTF monitoring stack under monitoring/stack/.
 
-The stack is Prometheus (scraping cAdvisor and every instanced challenge),
+The stack is Prometheus (scraping cAdvisor),
 cAdvisor (per-container metrics), and Grafana (auto-provisioned with the
 Prometheus datasource and a container-overview dashboard).
 
-Stack files are regenerated on every ` + "`up`" + ` from the current event config and
-challenge set, so the scrape targets always match what is deployed. Tune
+Stack files are regenerated on every ` + "`up`" + ` from the current event config. Tune
 ports, Grafana password, and retention under the ` + "`monitoring`" + ` block in
 mctf.config.yml.`,
 }
@@ -34,18 +33,18 @@ mctf.config.yml.`,
 var monitoringUpCmd = &cobra.Command{
 	Use:   "up",
 	Short: "Render the stack files and start the stack (docker compose up -d)",
-	Long: "Regenerates monitoring/stack/ from the current config and challenges,\n" +
+	Long: "Regenerates monitoring/stack/ from the current config,\n" +
 		"then runs `docker compose up -d` in it.\n\n" +
 		"Examples:\n" +
 		"  mctf monitoring up\n" +
 		"  mctf monitoring up --dry-run",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		cfg, challs, err := discoverAll()
+		cfg, err := config.Load(flagDir)
 		if err != nil {
 			return err
 		}
 
-		stack, err := monitoring.Plan(cfg, flagDir, challs)
+		stack, err := monitoring.Plan(cfg, flagDir)
 		if err != nil {
 			return err
 		}
@@ -82,7 +81,7 @@ var monitoringUpCmd = &cobra.Command{
 		fmt.Printf("  prometheus: http://localhost:%d\n", opts.PrometheusPort)
 		fmt.Printf("  cadvisor:   http://localhost:%d\n", opts.CadvisorPort)
 		notifyDiscord(ctx, "monitoring up", "success",
-			fmt.Sprintf("prometheus+grafana+cadvisor up (%d challenge scrape target(s))", instancedCount(challs)))
+			"prometheus+grafana+cadvisor up")
 		return nil
 	},
 }
@@ -113,18 +112,6 @@ var monitoringDownCmd = &cobra.Command{
 		}
 		return nil
 	},
-}
-
-// instancedCount counts instanced challenges that produce a scrape target.
-func instancedCount(challs []*challenge.Challenge) int {
-	n := 0
-	for _, c := range challs {
-		if c.Archetype == challenge.ArchetypeInstanced &&
-			c.Manifest.Deploy != nil && c.Manifest.Deploy.InternalPort != nil {
-			n++
-		}
-	}
-	return n
 }
 
 func monitoringRunner(dry bool) monitoring.Runner {

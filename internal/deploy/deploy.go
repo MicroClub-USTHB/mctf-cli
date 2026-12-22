@@ -7,6 +7,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -30,9 +31,16 @@ type Unit struct {
 	// Resources are the manifest's deploy.resources, applied by
 	// TranslateCompose as compose cpus / mem_limit / pids_limit.
 	Resources *challenge.Resources
-	// Wait makes a local `up` block until the services are healthy (the
-	// ssh runner always does).
-	Wait bool
+	// Healthcheck is the manifest's deploy.healthcheck. A cmd check is
+	// written into the compose file by TranslateCompose; http and tcp
+	// checks run from the deploy host once the containers are up.
+	Healthcheck *challenge.Healthcheck
+	// Port is deploy.port, the host port the healthcheck probes.
+	Port int
+	// Build rebuilds the images on `up`. Without a registry the compose
+	// file builds them, and plain `up` would keep serving the image of
+	// the first deploy after the sources change.
+	Build bool
 }
 
 // Options narrow or alter the plan.
@@ -82,9 +90,14 @@ func Plan(cfg *config.Config, eventRoot string, challs []*challenge.Challenge, o
 			ComposeFile: filepath.Join(cwd, "docker-compose.yml"),
 			Env:         envForUnit(c),
 			ImageTag:    opts.ImageTag,
+			Build:       cfg.Registry == nil || cfg.Registry.URL == "",
 		}
-		if c.Manifest.Deploy != nil {
-			u.Resources = c.Manifest.Deploy.Resources
+		if d := c.Manifest.Deploy; d != nil {
+			u.Resources = d.Resources
+			u.Healthcheck = d.Healthcheck
+			if d.Port != nil {
+				u.Port = *d.Port
+			}
 		}
 		out = append(out, u)
 	}
@@ -121,12 +134,19 @@ func envForUnit(c *challenge.Challenge) map[string]string {
 	return nil
 }
 
-// UpArgs renders the docker CLI args for `docker compose up -d`.
-// Pure function so tests can pin the command shape.
+// waitTimeout bounds `up --wait`, in seconds, image build excluded.
+// Compose otherwise waits forever for a container that keeps restarting,
+// and the challenges after it never deploy.
+const waitTimeout = "180"
+
+// UpArgs renders the docker CLI args for `docker compose up`. --wait
+// blocks until every service is healthy (or running, if it declares no
+// healthcheck), so a crashing container fails the deploy instead of
+// being reported as deployed.
 func UpArgs(u Unit) []string {
-	args := []string{"compose", "-p", u.ProjectName, "-f", u.ComposeFile, "up", "-d"}
-	if u.Wait {
-		args = append(args, "--wait")
+	args := []string{"compose", "-p", u.ProjectName, "-f", u.ComposeFile, "up", "-d", "--wait", "--wait-timeout", waitTimeout}
+	if u.Build {
+		args = append(args, "--build")
 	}
 	return args
 }
@@ -162,25 +182,39 @@ func removeScript(project string) string {
 		") && { [ -z \"$ids\" ] || docker rm -f $ids; }"
 }
 
-// ApplyUp calls Up on each Unit in order.
+// ApplyUp calls Up on each Unit in order. One broken challenge must not
+// keep the rest of the event down, so it goes through the whole plan and
+// returns every failure. It stops early only when ctx is canceled.
 func ApplyUp(ctx context.Context, r Runner, plan []Unit) error {
+	var errs []error
 	for _, u := range plan {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
 		if err := r.Up(ctx, u); err != nil {
-			return fmt.Errorf("%s: up failed: %w", u.Challenge, err)
+			errs = append(errs, fmt.Errorf("%s: up failed: %w", u.Challenge, err))
 		}
 	}
-	return nil
+	if len(errs) > 1 {
+		errs = append(errs, fmt.Errorf("%d of %d challenges failed to deploy", len(errs), len(plan)))
+	}
+	return errors.Join(errs...)
 }
 
 // ApplyDown calls Down on each Unit in reverse order (last-up-first-down).
+// Like ApplyUp it carries on past a failure and returns every error.
 func ApplyDown(ctx context.Context, r Runner, plan []Unit, volumes bool) error {
+	var errs []error
 	for i := len(plan) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
 		u := plan[i]
 		if err := r.Down(ctx, u, volumes); err != nil {
-			return fmt.Errorf("%s: down failed: %w", u.Challenge, err)
+			errs = append(errs, fmt.Errorf("%s: down failed: %w", u.Challenge, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func deployMode(cfg *config.Config) string {

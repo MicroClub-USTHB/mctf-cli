@@ -560,7 +560,7 @@ func TestE2E_ApplyDown_MockRunner_ReverseOrder(t *testing.T) {
 	}
 }
 
-func TestE2E_ApplyUp_ErrorStopsExecution(t *testing.T) {
+func TestE2E_ApplyUp_ContinuesPastError(t *testing.T) {
 	cfg, challs := setupEvent(t, k8sConfigYAML, map[string]string{
 		"web/web-app": httpChallengeYAML,
 		"pwn/pwn-me":  tcpChallengeYAML,
@@ -589,9 +589,8 @@ func TestE2E_ApplyUp_ErrorStopsExecution(t *testing.T) {
 	if !strings.Contains(err.Error(), "kubectl failed") {
 		t.Errorf("unexpected error: %v", err)
 	}
-	// Should have stopped after the first failure
-	if len(applied) != 1 {
-		t.Errorf("expected 1 applied before error, got %d: %v", len(applied), applied)
+	if len(applied) != 2 {
+		t.Errorf("one failure must not stop the others, applied %v", applied)
 	}
 }
 

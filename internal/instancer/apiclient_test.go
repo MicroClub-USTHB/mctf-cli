@@ -134,9 +134,7 @@ func TestAPIClientSpawn(t *testing.T) {
 	c := NewAPIClient(srv.URL, "admin-secret")
 	req := AdminSpawnRequest{
 		ChallengeID: "web/echo",
-		TeamID:      "42",
-		UserID:      "42",
-		Flag:        "mctf{custom}",
+		UserID:      42,
 	}
 	inst, err := c.Spawn(context.Background(), req)
 	if err != nil {
@@ -151,46 +149,11 @@ func TestAPIClientSpawn(t *testing.T) {
 	if !strings.Contains(gotContentType, "application/json") {
 		t.Errorf("content-type = %q, want application/json", gotContentType)
 	}
-	if gotBody.ChallengeID != "web/echo" || gotBody.TeamID != "42" || gotBody.Flag != "mctf{custom}" {
+	if gotBody.ChallengeID != "web/echo" || gotBody.UserID != 42 {
 		t.Errorf("unexpected body parsed: %+v", gotBody)
 	}
 	if inst.InstanceID != "echo-inst-1" || inst.Ports["80"] != 30001 {
 		t.Errorf("unexpected instance returned: %+v", inst)
-	}
-}
-
-func TestAPIClientExtend(t *testing.T) {
-	var gotKey, gotMethod, gotPath string
-	var gotBody AdminExtendRequest
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotKey = r.Header.Get("X-Admin-Key")
-		gotMethod, gotPath = r.Method, r.URL.Path
-		_ = json.NewDecoder(r.Body).Decode(&gotBody)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
-			"success": true,
-			"message": "extended",
-			"expires_at": "2026-10-13T12:30:00Z"
-		}`))
-	}))
-	defer srv.Close()
-
-	c := NewAPIClient(srv.URL, "admin-secret")
-	expires, err := c.Extend(context.Background(), "echo-inst-1", 15)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if gotKey != "admin-secret" {
-		t.Errorf("admin key = %q, want admin-secret", gotKey)
-	}
-	if gotMethod != http.MethodPost || gotPath != "/admin/api/instances/echo-inst-1/extend" {
-		t.Errorf("request = %s %s, want POST /admin/api/instances/echo-inst-1/extend", gotMethod, gotPath)
-	}
-	if gotBody.DurationMinutes != 15 {
-		t.Errorf("duration_minutes = %d, want 15", gotBody.DurationMinutes)
-	}
-	if expires != "2026-10-13T12:30:00Z" {
-		t.Errorf("expires = %q, want 2026-10-13T12:30:00Z", expires)
 	}
 }
 
@@ -201,8 +164,10 @@ func TestAPIClientFlag(t *testing.T) {
 		gotMethod, gotPath = r.Method, r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
-			"success": true,
-			"flag": "mctf{team_flag_123}"
+			"flag_mappings": [
+				{"instance_id": "other", "flag_content": "mctf{other}"},
+				{"instance_id": "echo-inst-1", "flag_content": "mctf{team_flag_123}"}
+			]
 		}`))
 	}))
 	defer srv.Close()
@@ -215,10 +180,34 @@ func TestAPIClientFlag(t *testing.T) {
 	if gotKey != "admin-secret" {
 		t.Errorf("admin key = %q, want admin-secret", gotKey)
 	}
-	if gotMethod != http.MethodGet || gotPath != "/admin/api/instances/echo-inst-1/flag" {
-		t.Errorf("request = %s %s, want GET /admin/api/instances/echo-inst-1/flag", gotMethod, gotPath)
+	if gotMethod != http.MethodGet || gotPath != "/admin/api/flags" {
+		t.Errorf("request = %s %s, want GET /admin/api/flags", gotMethod, gotPath)
 	}
 	if flag != "mctf{team_flag_123}" {
 		t.Errorf("flag = %q, want mctf{team_flag_123}", flag)
+	}
+}
+
+func TestAPIClientFlag_RespawnKeepsTheTeamFlag(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/admin/api/flags" {
+			_, _ = w.Write([]byte(`{"flag_mappings":[
+				{"instance_id":"x-old","local_challenge_id":"x","user_id":"9","team_id":"2","flag_content":"other team"},
+				{"instance_id":"x-first","local_challenge_id":"x","user_id":"5","team_id":"1","flag_content":"mine"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"instances":[
+			{"instance_id":"x-second","challenge_id":"x","user_id":"6","team_id":"1"},
+			{"instance_id":"y-1","challenge_id":"y","user_id":"6","team_id":"1"}]}`))
+	}))
+	defer srv.Close()
+	c := NewAPIClient(srv.URL, "k")
+	if got, err := c.Flag(context.Background(), "x-second"); err != nil || got != "mine" {
+		t.Errorf("Flag = %q, %v", got, err)
+	}
+	for _, id := range []string{"y-1", "gone"} {
+		if got, err := c.Flag(context.Background(), id); err == nil {
+			t.Errorf("Flag(%s) = %q, want an error", id, got)
+		}
 	}
 }

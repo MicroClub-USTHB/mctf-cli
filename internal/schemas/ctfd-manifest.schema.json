@@ -11,7 +11,6 @@
     "author",
     "category",
     "type",
-    "flags",
     "state"
   ],
   "properties": {
@@ -40,6 +39,7 @@
     },
     "flags": {
       "type": "array",
+      "description": "Absent when every flag is dynamic: the instancer registers one per team.",
       "minItems": 1,
       "items": {
         "type": "object",

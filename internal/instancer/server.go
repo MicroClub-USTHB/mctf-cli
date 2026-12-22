@@ -145,6 +145,10 @@ func (s *Server) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A client that disconnects mid-spawn must not abort it: compose would
+	// be killed half-way, and so would a plugin talking to the platform.
+	ctx := context.WithoutCancel(r.Context())
+
 	// Serialize spawn per (team,slug) to keep idempotency honest under
 	// concurrent requests without blocking other teams/challenges.
 	key := req.TeamID + "/" + req.ChallengeSlug
@@ -152,8 +156,23 @@ func (s *Server) spawn(w http.ResponseWriter, r *http.Request) {
 	defer unlock()
 
 	if existing, ok := s.store.ByTeamAndChallenge(req.TeamID, req.ChallengeSlug); ok {
-		writeJSON(w, http.StatusOK, existing)
-		return
+		if existing.ExpiresAt.IsZero() || existing.ExpiresAt.After(time.Now()) {
+			writeJSON(w, http.StatusOK, existing)
+			return
+		}
+		// Expired but not reaped yet: handing it out would give the team
+		// an instance that disappears within seconds.
+		downCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		err := s.runner.Down(downCtx, SpecFor(existing, c.ChallengeDir+"/docker-compose.yml"), false)
+		cancel()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "remove expired instance: "+err.Error())
+			return
+		}
+		if err := s.store.Delete(existing.ID); err != nil {
+			writeError(w, http.StatusInternalServerError, "store delete: "+err.Error())
+			return
+		}
 	}
 
 	spec, err := s.planSpawnLockedPorts(c, req.TeamID, req.FlagOverride)
@@ -163,9 +182,9 @@ func (s *Server) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.releasePorts(spec.Ports)
 
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	upCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	containers, err := s.runner.Up(ctx, *spec)
+	containers, err := s.runner.Up(upCtx, *spec)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "up failed: "+err.Error())
 		return
@@ -192,7 +211,7 @@ func (s *Server) spawn(w http.ResponseWriter, r *http.Request) {
 		if s.cfg != nil {
 			eventSlug = s.cfg.Event.Slug
 		}
-		_ = s.pm.Dispatch(r.Context(), plugin.HookOnInstanceSpawn, plugin.InstanceSpawnPayload{
+		_ = s.pm.Dispatch(ctx, plugin.HookOnInstanceSpawn, plugin.InstanceSpawnPayload{
 			Event:         eventSlug,
 			InstanceID:    inst.ID,
 			ChallengeSlug: inst.ChallengeSlug,
@@ -220,8 +239,8 @@ func (s *Server) destroy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	spec := SpawnSpec{ID: inst.ID, ComposeFile: c.ChallengeDir + "/docker-compose.yml"}
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	spec := SpecFor(inst, c.ChallengeDir+"/docker-compose.yml")
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
 	defer cancel()
 	if err := s.runner.Down(ctx, spec, false); err != nil {
 		writeError(w, http.StatusInternalServerError, "down failed: "+err.Error())

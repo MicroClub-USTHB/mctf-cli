@@ -6,7 +6,7 @@ Every rule MCTF enforces, with rationale and severity. Hard-fails block the buil
 
 1. **CI** — on every push and PR via `.github/workflows/validate.yml`.
 2. **Local pre-commit** — when authors run `mctf validate` themselves.
-3. **Implicit on deploy** — `mctf deploy` runs validation first; failures abort.
+3. **Implicit on deploy** — `mctf deploy` first validates the challenges it is about to deploy; failures abort. `--skip-validation` overrides this in an emergency, and rollbacks skip it.
 
 ## Hard failures (exit code 1)
 
@@ -47,13 +47,14 @@ Every rule MCTF enforces, with rationale and severity. Hard-fails block the buil
 | `U001` | Two challenges declare the same `deploy.port` | always hard |
 | `U002` | Two challenges declare the same `deploy.subdomain` (when both have one) | always hard |
 | `U003` | Two challenges share the same flag value (case-aware) | always hard |
+| `U005` | Two challenges of a category share a `challenge.name` (CTFd finds them by category and name), or two instanced challenges get the same instancer id | always hard |
 | `U004` | Two challenges have the same `<category>/<slug>` path | always hard *(filesystem prevents this anyway)* |
 
 ### Security
 
 | ID | Rule | Severity by profile |
 |---|---|---|
-| `SEC001` | Static flag value found inside any file under `challenge/src/` (image-leak guard) — exempt: `flag.txt`, files explicitly env-loaded | always hard |
+| `SEC001` | Static flag value found inside any file under `challenge/src/` of a deployable challenge (image-leak guard) — exempt: `flag.txt`, files explicitly env-loaded | always hard |
 | `SEC002` | `privileged: true` in `docker-compose.yml` without `deploy.security_opts.allow_privileged` allowlisting it | warn / warn / **hard** |
 | `SEC003` | `pwn` or `jailbreak` Dockerfile lacks a non-root `USER` directive after the last `FROM`. Exempt: a runtime stage based on a jail image (`redpwn/jail`, `ghcr.io/redpwn/jail`, `pwn.red/jail`), which starts as root and drops privileges per connection inside nsjail | warn / warn / **hard** |
 | `SEC004` | `cap_add` lists privileged caps (`SYS_ADMIN`, `NET_ADMIN`, `SYS_PTRACE`, `SYS_MODULE`) without `deploy.security_opts.allow_caps` allowlisting them | warn / warn / **hard** |
@@ -72,6 +73,7 @@ Every rule MCTF enforces, with rationale and severity. Hard-fails block the buil
 | `D006` | Service-archetype `deploy.port` outside the category's port range | warn / **hard** / **hard** |
 | `D007` | `assets/files` path resolves outside the challenge directory | always hard |
 | `D008` | Any file under `assets/` exceeds 100 MB | warn / warn / **hard** |
+| `D010` | An `instanced` compose service sets `container_name` (only one team could run it) | always hard |
 | `D009` | Total `assets/` directory size exceeds 500 MB | warn / warn / **hard** |
 
 ### Kubernetes (only when `deploy.mode: kubernetes`)
@@ -85,7 +87,8 @@ A TCP challenge's public `deploy.port` is mapped to a NodePort deterministically
 | ID | Rule | Severity |
 |---|---|---|
 | `K001` | TCP challenge has no `deploy.port`, or its port cannot be mapped to a NodePort (outside the category range, or derived NodePort outside `30000–32767`) | always hard |
-| `K002` | Derived resource name `mctf-<event>-<category>-<slug>` is not a valid DNS-1123 label (lowercase `a-z0-9-`) or exceeds 63 characters | always hard |
+| `K002` | Derived resource name `mctf-<event>-<category>-<slug>` (with `_` turned into `-`) is not a valid DNS-1123 label, exceeds 63 characters, or is used twice | always hard |
+| `K004` | `docker-compose.yml` has several services: kubernetes mode runs one container per challenge | always hard |
 | `K003` | Two TCP challenges map to the same NodePort (e.g. `pwn` 11001 and `jailbreak` 16001) | always hard |
 
 ### Solution
@@ -110,6 +113,7 @@ A TCP challenge's public `deploy.port` is mapped to a NodePort deterministically
 | `W009` | Crypto service-archetype challenge with no rate-limit hint in description |
 | `W010` | `challenge.description` exceeds 1500 chars (UX warning; hard-fail at 4000) |
 | `W011` | Asset path missing in `assets/` but referenced from `description` (broken handout link) |
+| `W013` | `assets/` has a non-empty subdirectory (its files are not uploaded) |
 | `W012` | Schema version field omitted from manifest (defaults to 1) |
 
 ## Info-level notes (logged, never block)

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -39,26 +40,22 @@ type APIClient struct {
 }
 
 // NewAPIClient builds a client for baseURL (e.g. https://instancer.example.com)
-// authenticating with adminKey. A nil http client defaults to a 15s timeout.
+// authenticating with adminKey.
 func NewAPIClient(baseURL, adminKey string) *APIClient {
 	return &APIClient{
 		baseURL:  strings.TrimRight(baseURL, "/"),
 		adminKey: adminKey,
-		http:     &http.Client{Timeout: 15 * time.Second},
+		// A spawn answers once the containers run, after building the image
+		// the first time.
+		http: &http.Client{Timeout: 5 * time.Minute},
 	}
 }
 
 // AdminSpawnRequest is the payload sent to POST /admin/api/instances/spawn.
+// The instancer resolves the user's team itself.
 type AdminSpawnRequest struct {
 	ChallengeID string `json:"challenge_id"`
-	UserID      string `json:"user_id,omitempty"`
-	TeamID      string `json:"team_id,omitempty"`
-	Flag        string `json:"flag,omitempty"`
-}
-
-// AdminExtendRequest is the payload sent to POST /admin/api/instances/{id}/extend.
-type AdminExtendRequest struct {
-	DurationMinutes int `json:"duration_minutes"`
+	UserID      int    `json:"user_id"`
 }
 
 // List returns every active instance known to the remote instancer.
@@ -138,48 +135,56 @@ func (c *APIClient) Spawn(ctx context.Context, req AdminSpawnRequest) (*RemoteIn
 	return nil, fmt.Errorf("instancer returned empty spawn response")
 }
 
-// Extend requests the remote instancer to extend an active instance's lifetime.
-func (c *APIClient) Extend(ctx context.Context, id string, durationMinutes int) (string, error) {
-	var resp struct {
-		Success   bool   `json:"success"`
-		Message   string `json:"message"`
-		ExpiresAt string `json:"expires_at"`
-	}
-	req := AdminExtendRequest{DurationMinutes: durationMinutes}
-	path := "/admin/api/instances/" + url.PathEscape(id) + "/extend"
-	if err := c.do(ctx, http.MethodPost, path, req, &resp); err != nil {
-		return "", err
-	}
-	if !resp.Success && resp.Message != "" {
-		return "", fmt.Errorf("extend %s: %s", id, resp.Message)
-	}
-	if resp.ExpiresAt != "" {
-		return resp.ExpiresAt, nil
-	}
-	if resp.Message != "" {
-		return resp.Message, nil
-	}
-	return "extended", nil
+// MapChallenge tells the instancer which CTFd challenge receives the
+// per-team flags of its challenge id.
+func (c *APIClient) MapChallenge(ctx context.Context, id string, ctfdID int) error {
+	q := url.Values{"local_challenge_id": {id}, "ctfd_challenge_id": {strconv.Itoa(ctfdID)}}
+	var resp struct{}
+	return c.do(ctx, http.MethodPost, "/admin/api/flags/sync-challenge?"+q.Encode(), nil, &resp)
 }
 
-// Flag retrieves the per-team flag for an active instance.
+// Flag returns the per-team flag of an instance. The admin API has no
+// per-instance flag call, so it is looked up in the full mapping. A team
+// that spawns again keeps its flag, which stays recorded under its first
+// instance: fall back to the owner's flag for that challenge.
 func (c *APIClient) Flag(ctx context.Context, id string) (string, error) {
 	var resp struct {
-		Success bool   `json:"success"`
-		Flag    string `json:"flag"`
-		Message string `json:"message"`
+		Mappings []struct {
+			InstanceID  string `json:"instance_id"`
+			ChallengeID string `json:"local_challenge_id"`
+			UserID      string `json:"user_id"`
+			TeamID      string `json:"team_id"`
+			FlagContent string `json:"flag_content"`
+		} `json:"flag_mappings"`
 	}
-	path := "/admin/api/instances/" + url.PathEscape(id) + "/flag"
-	if err := c.do(ctx, http.MethodGet, path, nil, &resp); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/admin/api/flags", nil, &resp); err != nil {
 		return "", err
 	}
-	if resp.Flag != "" {
-		return resp.Flag, nil
+	for _, m := range resp.Mappings {
+		if m.InstanceID == id {
+			return m.FlagContent, nil
+		}
 	}
-	if resp.Message != "" {
-		return "", fmt.Errorf("flag %s: %s", id, resp.Message)
+	instances, err := c.List(ctx)
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("no flag returned for instance %s", id)
+	for _, inst := range instances {
+		if inst.InstanceID != id {
+			continue
+		}
+		for _, m := range resp.Mappings {
+			sameOwner := m.UserID == inst.UserID
+			if inst.TeamID != "" {
+				sameOwner = m.TeamID == inst.TeamID
+			}
+			if sameOwner && m.ChallengeID == inst.ChallengeID {
+				return m.FlagContent, nil
+			}
+		}
+		return "", fmt.Errorf("instance %s has no per-team flag (its challenge uses the static flag, or dynamic flags are off on the instancer)", id)
+	}
+	return "", fmt.Errorf("no instance with id %q on the remote instancer", id)
 }
 
 // do performs the request, sets auth headers, checks for a 2xx status, and
@@ -215,7 +220,7 @@ func (c *APIClient) do(ctx context.Context, method, path string, in any, out any
 	}
 	defer res.Body.Close()
 
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 32<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return fmt.Errorf("instancer %s %s: %s", method, path, serverError(res.StatusCode, body))
 	}

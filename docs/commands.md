@@ -25,7 +25,7 @@ deterministic deploys and `deploy --rollback`.
 | `mctf validate` | Validate the repo against the MCTF spec |
 | `mctf generate` | (Re)generate derived files (CTFd manifest, instance.toml, CSV, index.json); `--check` for CI, `--json` for tooling |
 | `mctf build` | Build container images for deployable challenges (`--push`, `--scan-vulns`) |
-| `mctf deploy` / `mctf down` | Bring challenges up / down (`--mode`, `--dry-run`, `--rollback`, `--volumes`) |
+| `mctf deploy` / `mctf down` | Bring challenges up / down (`--mode`, `--dry-run`, `--rollback`, `--skip-validation`, `--volumes`). One failing challenge does not stop the others; the command still exits 1 |
 | `mctf doctor` | Preflight: verify repo + host are deploy-ready |
 | `mctf release` | Prepare, validate, and draft release notes from conventional commits (`--dry-run`) |
 
@@ -33,7 +33,7 @@ deterministic deploys and `deploy --rollback`.
 
 | Command | Purpose |
 | --- | --- |
-| `mctf monitoring up` | Render + start Prometheus + Grafana + cAdvisor (scrape config auto-generated from challenges). `--dry-run` writes nothing |
+| `mctf monitoring up` | Render + start Prometheus + Grafana + cAdvisor (per-container metrics). `--dry-run` writes nothing |
 | `mctf monitoring down` | Stop the stack (`--volumes` drops data) |
 
 ## Infrastructure
@@ -46,12 +46,16 @@ deterministic deploys and `deploy --rollback`.
 
 ## Per-team instancer
 
+Setup guide: [`spec/instancer.md`](spec/instancer.md).
+
 | Command | Purpose |
 | --- | --- |
 | `mctf instancer` | Run the per-team instancer daemon (local dev; deprecated) |
 | `mctf instance spawn` | Spawn a per-team instance (remote when `instancer.url` is set, else local) |
 | `mctf instance list` / `ps` / `flag` | Inspect live instances (remote when `instancer.url` is set, else local) |
-| `mctf instance extend` | Bump an instance's expiry (`--by`, default 15m; remote or local) |
+| `mctf instance extend` | Bump a local instance's expiry (`--by`, default 15m) |
+| `mctf instance export <dir>` | Copy the instanced challenges into mctf-instancer's challenges directory |
+| `mctf instance link` | Tell mctf-instancer which CTFd challenge each per-team flag belongs to |
 | `mctf instance destroy` / `reap` | Tear down one / all expired instances (remote or local) |
 
 ## Platform (CTFd / rCTF / webhook)
@@ -62,18 +66,18 @@ Target picked by `platform.type` (`ctfd`, `rctf`, `webhook`); `--insecure-http` 
 | --- | --- |
 | `mctf platform sync` | Sync challenges to the configured platform (CTFd: re-uploads assets on content change; rCTF: syncs challenges/scoring/flags; webhook: POSTs a full snapshot) |
 | `mctf platform unsync` | Remove a challenge from the platform (CTFd, rCTF, webhook) |
-| `mctf platform configure` | Sync event-level config (name, description, start, end) |
+| `mctf platform configure` | Sync event-level config (name, description, start, end; not on rCTF) |
 
 ## Inspect
 
 | Command | Purpose |
 | --- | --- |
 | `mctf list` | List challenges with archetype, difficulty, wave |
-| `mctf status` | Runtime state for every challenge |
+| `mctf status` | Runtime state for every challenge, on the local docker, the ssh host or the cluster (`deploy.mode`) |
 | `mctf info` | Derived facts for one challenge (`--all` for all) |
 | `mctf event` | Event-wide summary |
 | `mctf categories` | Active category catalog |
-| `mctf logs` | Stream a deployed challenge's compose logs |
+| `mctf logs` | Stream a deployed challenge's logs, wherever `deploy.mode` runs it |
 | `mctf solve` | Run a challenge's solver and verify the flag (`--against-instance`) |
 
 ## Utilities

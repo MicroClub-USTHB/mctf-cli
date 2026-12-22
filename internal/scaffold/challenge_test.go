@@ -128,7 +128,7 @@ func TestChallenge_NeedsCategoryAndSlug(t *testing.T) {
 func TestChallenge_ServiceArchetypeWritesDeployBlock(t *testing.T) {
 	dir := t.TempDir()
 	res, err := Challenge(
-		ChallengeVars{Slug: "welcome", Category: "misc", Author: "ops", Archetype: "service"},
+		ChallengeVars{Slug: "welcome", Category: "misc", Author: "ops", Archetype: "service", Port: 14500},
 		ChallengeOptions{EventRoot: dir, ChallengesDir: "challenges"},
 	)
 	if err != nil {

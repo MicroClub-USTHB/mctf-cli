@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,17 +16,19 @@ import (
 	mctfgit "github.com/MicroClub-USTHB/mctf-cli/internal/git"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/ingress"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/kubernetes"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/lockfile"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/notify"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/plugin"
 )
 
 var (
-	flagDeployDryRun   bool
-	flagDeployCat      string
-	flagDeploySlug     string
-	flagDeployRollback bool
-	flagDeployPushTags bool
-	flagDeployMode     string
+	flagDeployDryRun         bool
+	flagDeployCat            string
+	flagDeploySlug           string
+	flagDeployRollback       bool
+	flagDeploySkipValidation bool
+	flagDeployPushTags       bool
+	flagDeployMode           string
 )
 
 var deployCmd = &cobra.Command{
@@ -55,6 +58,13 @@ var deployCmd = &cobra.Command{
 			return err
 		}
 
+		// A rollback redeploys a commit that already went out.
+		if !flagDeploySkipValidation && !flagDeployRollback {
+			if err := checkBeforeDeploy(flagDir, cfg, flagDeployCat, flagDeploySlug); err != nil {
+				return err
+			}
+		}
+
 		// Kubernetes mode: delegate entirely to the K8s planner.
 		if mode == "kubernetes" {
 			if flagDeployRollback {
@@ -65,7 +75,7 @@ var deployCmd = &cobra.Command{
 				return err
 			}
 			defer release()
-			challs, _, err := challenge.Discover(flagDir, cfg.ChallengesDir)
+			challs, err := discoverStrict(flagDir, cfg, flagDeployCat, flagDeploySlug)
 			if err != nil {
 				return err
 			}
@@ -111,7 +121,7 @@ var deployCmd = &cobra.Command{
 		} else if hasRegistry {
 			targetSHA, err = mctfgit.GetSHA(flagDir, "HEAD")
 			if err != nil {
-				return fmt.Errorf("could not resolve HEAD: %w", err)
+				return fmt.Errorf("images are tagged with the git commit, so the event must be a git repo with at least one commit: %w", err)
 			}
 		}
 
@@ -218,9 +228,10 @@ var deployCmd = &cobra.Command{
 		if err == nil {
 			err = deploy.ApplyUp(ctx, runner, plan)
 		}
-		if err == nil && ing.files != nil {
-			// The ingress comes up after the challenges it routes to.
-			err = ing.up(ctx, runner, flagDeployDryRun)
+		if ing.files != nil && ctx.Err() == nil {
+			// The ingress comes up after the challenges it routes to, even
+			// when some failed: the others must stay reachable.
+			err = errors.Join(err, ing.up(ctx, runner, flagDeployDryRun))
 		}
 		if err != nil {
 			_ = pm.Dispatch(ctx, plugin.HookAfterDeploy, deployHookPayload(cfg, mode, "after", flagDeployDryRun, plan, "failed", err))
@@ -330,7 +341,7 @@ func loadPlanAndRunner(dir, sha string, dryRun bool, catFilter, slugFilter strin
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	challs, _, err := challenge.Discover(dir, cfg.ChallengesDir)
+	challs, err := discoverStrict(dir, cfg, catFilter, slugFilter)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -402,6 +413,11 @@ var downCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		release, err := acquireDeployLock(flagDir)
+		if err != nil {
+			return err
+		}
+		defer release()
 		if mode == "kubernetes" {
 			return applyKube(cmd.Context(), cfg, challs, "down", flagDownDryRun,
 				flagDownCat, flagDownSlug)
@@ -409,7 +425,15 @@ var downCmd = &cobra.Command{
 
 		// Reuse the deploy planner with the down-specific filters.
 		targetSHA, _ := mctfgit.GetSHA(flagDir, "HEAD")
-		plan, runner, cfg, err := loadPlanAndRunner(flagDir, targetSHA, flagDownDryRun, flagDownCat, flagDownSlug)
+		plan, err := deploy.Plan(cfg, flagDir, challs, deploy.Options{
+			CategoryFilter: flagDownCat,
+			SlugFilter:     flagDownSlug,
+			ImageTag:       targetSHA,
+		})
+		if err != nil {
+			return err
+		}
+		runner, err := newDeployRunner(cfg, flagDownDryRun)
 		if err != nil {
 			return err
 		}
@@ -496,7 +520,7 @@ func planIngress(eventDir, root string) (ingressPlan, error) {
 	if err != nil {
 		return ingressPlan{}, err
 	}
-	challs, _, err := challenge.Discover(eventDir, cfg.ChallengesDir)
+	challs, err := discoverLenient(eventDir, cfg)
 	if err != nil {
 		return ingressPlan{}, err
 	}
@@ -534,7 +558,6 @@ func (p ingressPlan) up(ctx context.Context, runner deploy.Runner, dryRun bool) 
 		ProjectName: p.project,
 		Cwd:         dir,
 		ComposeFile: filepath.Join(dir, "docker-compose.yml"),
-		Wait:        true,
 	})
 	if err != nil {
 		return fmt.Errorf("ingress: Traefik did not become healthy (are ports 80 and 443 free on the host? see `docker logs %s-traefik-1`): %w", p.project, err)
@@ -576,28 +599,14 @@ func deployMode(cfg *config.Config, flag string) (string, error) {
 	return flag, nil
 }
 
-// acquireDeployLock creates .mctf/deploy.lock under dir and returns a
-// release func. It fails if another deploy holds the lock.
+// acquireDeployLock takes .mctf/deploy.lock under dir and returns a
+// release func. It fails if another deploy or teardown holds the lock.
 func acquireDeployLock(dir string) (func(), error) {
-	lockFile := filepath.Join(dir, ".mctf", "deploy.lock")
-	if err := os.MkdirAll(filepath.Dir(lockFile), 0755); err != nil {
-		return nil, fmt.Errorf("failed to create lock directory: %w", err)
-	}
-	// O_EXCL makes check-and-create atomic.
-	f, err := os.OpenFile(lockFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	release, err := lockfile.Acquire(filepath.Join(dir, ".mctf", "deploy.lock"))
 	if err != nil {
-		if os.IsExist(err) {
-			return nil, fmt.Errorf("deploy already in progress (remove %s if stale)", lockFile)
-		}
-		return nil, fmt.Errorf("failed to create lock file: %w", err)
+		return nil, fmt.Errorf("another deploy is in progress: %w", err)
 	}
-	_, _ = f.WriteString("locked")
-	_ = f.Close()
-	return func() {
-		if err := os.Remove(lockFile); err != nil && !os.IsNotExist(err) {
-			fmt.Fprintf(os.Stderr, "warning: failed to remove lock file %s: %v\n", lockFile, err)
-		}
-	}, nil
+	return release, nil
 }
 
 // discoverAll loads the config and discovers all challenges from flagDir.
@@ -606,7 +615,7 @@ func discoverAll() (*config.Config, []*challenge.Challenge, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	challs, _, err := challenge.Discover(flagDir, cfg.ChallengesDir)
+	challs, err := discoverLenient(flagDir, cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -633,7 +642,7 @@ func applyKube(ctx context.Context, cfg *config.Config, challs []*challenge.Chal
 	if verb == "up" && cfg.Registry != nil && cfg.Registry.URL != "" {
 		sha, err := mctfgit.GetSHA(flagDir, "HEAD")
 		if err != nil {
-			return fmt.Errorf("could not resolve HEAD: %w", err)
+			return fmt.Errorf("images are tagged with the git commit, so the event must be a git repo with at least one commit: %w", err)
 		}
 		tag = sha
 	}
@@ -766,6 +775,7 @@ func printKubePlan(verb string, plan []kubernetes.KubeUnit) {
 
 func init() {
 	deployCmd.Flags().BoolVar(&flagDeployDryRun, "dry-run", false, "print docker compose commands instead of executing")
+	deployCmd.Flags().BoolVar(&flagDeploySkipValidation, "skip-validation", false, "deploy even if `mctf validate` reports errors")
 	deployCmd.Flags().BoolVar(&flagDeployRollback, "rollback", false, "rollback to mctf-deploy-previous tag")
 	deployCmd.Flags().BoolVar(&flagDeployPushTags, "push-tags", false, "push active and previous tags to origin")
 	deployCmd.Flags().StringVar(&flagDeployMode, "mode", "", "override deploy mode: docker, ssh or kubernetes")
