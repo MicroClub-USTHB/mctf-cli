@@ -10,6 +10,7 @@ package build
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -28,6 +29,8 @@ type ImageSpec struct {
 	Dockerfile string            // absolute path
 	Tags       []string          // primary then :latest
 	Labels     map[string]string // OCI labels stamped on the image
+	Target     string            // build stage, from the compose file
+	Args       []string          // build args, from the compose file
 	// FlagValues are the manifest-declared flag values for this
 	// challenge — used by the post-build leak scan. Empty for static
 	// challenges (which never produce an image anyway).
@@ -99,36 +102,87 @@ func Plan(cfg *config.Config, eventRoot string, challs []*challenge.Challenge, o
 		if opts.SlugFilter != "" && c.Slug != opts.SlugFilter {
 			continue
 		}
-		if !c.HasDockerfile() {
-			return nil, fmt.Errorf("%s/%s: need_deploy=true but challenge/Dockerfile is missing", c.CategoryDir, c.Slug)
+		builds, err := challengeBuilds(c)
+		if err != nil {
+			return nil, fmt.Errorf("%s/%s: %w", c.CategoryDir, c.Slug, err)
 		}
-		tagSha := ImageRef(registry, cfg.Event.Slug, c.CategoryDir, c.Slug, sha)
-		tagLatest := ImageRef(registry, cfg.Event.Slug, c.CategoryDir, c.Slug, "latest")
-		ctxPath, _ := filepath.Abs(c.ChallengeDir)
 		flagVals := make([]string, 0, len(c.Manifest.Challenge.Flags))
 		for _, f := range c.Manifest.Challenge.Flags {
 			if f.Flag != "" {
 				flagVals = append(flagVals, f.Flag)
 			}
 		}
-		out = append(out, ImageSpec{
-			Challenge:  c.CategoryDir + "/" + c.Slug,
-			Category:   c.CategoryDir,
-			Slug:       c.Slug,
-			Context:    ctxPath,
-			Dockerfile: filepath.Join(ctxPath, "Dockerfile"),
-			Tags:       []string{tagSha, tagLatest},
-			Labels: map[string]string{
-				"mctf.event":     cfg.Event.Slug,
-				"mctf.category":  c.CategoryDir,
-				"mctf.challenge": c.Slug,
-				"mctf.archetype": string(c.Archetype),
-			},
-			FlagValues: flagVals,
-		})
+		for _, b := range builds {
+			name := ServiceSlug(c.Slug, b.Suffix)
+			out = append(out, ImageSpec{
+				Challenge:  c.CategoryDir + "/" + c.Slug,
+				Category:   c.CategoryDir,
+				Slug:       c.Slug,
+				Context:    b.Context,
+				Dockerfile: b.Dockerfile,
+				Target:     b.Target,
+				Args:       b.Args,
+				Tags: []string{
+					ImageRef(registry, cfg.Event.Slug, c.CategoryDir, name, sha),
+					ImageRef(registry, cfg.Event.Slug, c.CategoryDir, name, "latest"),
+				},
+				Labels: map[string]string{
+					"mctf.event":     cfg.Event.Slug,
+					"mctf.category":  c.CategoryDir,
+					"mctf.challenge": c.Slug,
+					"mctf.archetype": string(c.Archetype),
+				},
+				FlagValues: flagVals,
+			})
+		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Challenge < out[j].Challenge })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Challenge < out[j].Challenge })
+	// Two challenges can only collide through a service suffix, e.g.
+	// web/shop's "db" service and a challenge named web/shop-db.
+	owner := map[string]string{}
+	for _, s := range out {
+		if other, dup := owner[s.Tags[0]]; dup {
+			return nil, fmt.Errorf("%s and %s both build image %s, rename one", other, s.Challenge, s.Tags[0])
+		}
+		owner[s.Tags[0]] = s.Challenge
+	}
 	return out, nil
+}
+
+// ServiceSlug is the slug part of an image name: the challenge slug,
+// plus the compose service for every image but the main one.
+func ServiceSlug(slug, suffix string) string {
+	if suffix == "" {
+		return slug
+	}
+	return slug + "-" + suffix
+}
+
+// challengeBuilds lists the images to build for one challenge: those of
+// its compose file, or challenge/Dockerfile when no service builds.
+func challengeBuilds(c *challenge.Challenge) ([]challenge.ComposeBuild, error) {
+	if c.HasCompose() {
+		builds, err := challenge.ReadComposeBuilds(filepath.Join(c.ChallengeDir, "docker-compose.yml"))
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range builds {
+			if _, err := os.Stat(b.Dockerfile); err != nil {
+				return nil, fmt.Errorf("compose service %s: %w", b.Services[0], err)
+			}
+		}
+		if len(builds) > 0 {
+			return builds, nil
+		}
+	}
+	if !c.HasDockerfile() {
+		return nil, fmt.Errorf("need_deploy=true but challenge/Dockerfile is missing")
+	}
+	dir, err := filepath.Abs(c.ChallengeDir)
+	if err != nil {
+		return nil, err
+	}
+	return []challenge.ComposeBuild{{Context: dir, Dockerfile: filepath.Join(dir, "Dockerfile")}}, nil
 }
 
 // Runner executes one build. Returns the command stdout/stderr only on
@@ -180,6 +234,12 @@ func BuildArgs(spec ImageSpec, opts Options) []string {
 	sort.Strings(keys)
 	for _, k := range keys {
 		args = append(args, "--label", fmt.Sprintf("%s=%s", k, spec.Labels[k]))
+	}
+	if spec.Target != "" {
+		args = append(args, "--target", spec.Target)
+	}
+	for _, a := range spec.Args {
+		args = append(args, "--build-arg", a)
 	}
 	args = append(args, "-f", spec.Dockerfile, spec.Context)
 	return args

@@ -37,16 +37,34 @@ func (r *Resources) ComposeLimits() []ComposeLimit {
 }
 
 // MissingComposeLimits returns the limits a compose service mapping
-// does not set yet. A value the author wrote in docker-compose.yml wins
-// over the manifest.
+// does not set yet, either directly or as deploy.resources.limits (compose
+// refuses a file that sets both). A value the author wrote in
+// docker-compose.yml wins over the manifest.
 func MissingComposeLimits(service *yaml.Node, limits []ComposeLimit) []ComposeLimit {
+	swarm := MappingValue(MappingValue(MappingValue(service, "deploy"), "resources"), "limits")
 	var out []ComposeLimit
 	for _, l := range limits {
-		if !hasMappingKey(service, l.Key) {
+		if !HasMappingKey(service, l.Key) && !HasMappingKey(swarm, swarmLimitKey[l.Key]) {
 			out = append(out, l)
 		}
 	}
 	return out
+}
+
+// swarmLimitKey names each limit under deploy.resources.limits.
+var swarmLimitKey = map[string]string{"cpus": "cpus", "mem_limit": "memory", "pids_limit": "pids"}
+
+// MappingValue returns the value of key in the YAML mapping m, or nil.
+func MappingValue(m *yaml.Node, key string) *yaml.Node {
+	if m == nil || m.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
 }
 
 // AppendComposeLimits adds each limit as a key/value pair to the service
@@ -64,10 +82,11 @@ func AppendComposeLimits(service *yaml.Node, limits []ComposeLimit) {
 // section, i.e. it is the challenge's own image rather than a
 // third-party service such as a database.
 func IsBuiltService(service *yaml.Node) bool {
-	return hasMappingKey(service, "build")
+	return HasMappingKey(service, "build")
 }
 
-func hasMappingKey(m *yaml.Node, key string) bool {
+// HasMappingKey reports whether the YAML mapping m has the given key.
+func HasMappingKey(m *yaml.Node, key string) bool {
 	if m == nil || m.Kind != yaml.MappingNode {
 		return false
 	}
