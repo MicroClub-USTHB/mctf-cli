@@ -119,6 +119,7 @@ All features below are merged into `develop` and pass CI. Not yet released to `m
 
 ### Docs
 
+- README, `docs/commands.md`, `architecture.md` and `BACKLOG.md` brought in line with the shipped commands: every command and its flags, the MCTF Instancer setup, and `mctf instance extend` being local only.
 - `docs/spec/infra.md`: Documented `mctf infra plan|apply|destroy` with Terraform templates, firewall configurations, and provider specs.
 - `docs/spec/platforms.md`: Documented the `Platform` interface with `ctfd`, `rctf`, and generic `webhook` contracts.
 - `docs/spec/derived-files.md`: Added §6 documenting `monitoring/prometheus.yml` shape and generation rules.

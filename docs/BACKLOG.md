@@ -11,7 +11,7 @@ Open work organized by size. Each line is intentionally GitHub-issue-shaped: tit
 
 ## Medium features (1–2 days each)
 
-- ~~**Remote instancer control plane** — wire `mctf instance spawn/extend/flag/ps` to remote API.~~ **Shipped:** all subcommands drive the remote instancer when `instancer.url` is set with fallback to local store.
+- ~~**Remote instancer control plane** — wire `mctf instance spawn/flag/ps` to remote API.~~ **Shipped:** they drive the remote instancer when `instancer.url` is set, else the local store. `extend` stays local: the remote admin API has no such call.
 - ~~**rCTF + generic-webhook platforms** — second + third platform targets behind the platform interface.~~ **Shipped:** interface + generic webhook + rCTF adapter (see `docs/spec/platforms.md`).
 - **Per-team auth on the instancer** — currently bearer tokens have full power; add team-scoped tokens (`POST /spawn` only allows the request when the token's team_id matches the body).
 - **Native instancer: docker-network isolation** — currently spawns share the event network; isolate each per-team instance to its own bridge (Issue #54).

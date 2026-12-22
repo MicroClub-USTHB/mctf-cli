@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" alt="mctf-cli: capture the flag, as code" width="420">
+  </picture>
+</p>
+
 # MCTF CLI
 
 > **Modern CTF Framework** — an opinionated, end-to-end CLI for running CTF
@@ -19,6 +26,8 @@ generated, never hand-edited.
 ---
 
 ## Install
+
+> `v0.1.0` is not published yet. Until it is, build [from source](#from-source).
 
 Download a binary, `.deb` or `.rpm` for Linux, macOS or Windows from the
 [releases page](https://github.com/MicroClub-USTHB/mctf-cli/releases), or:
@@ -50,7 +59,7 @@ mctf validate                        # check against the spec
 mctf generate                        # (re)write derived files
 mctf build                           # build challenge images
 mctf deploy                          # bring challenges up (docker compose)
-mctf platform sync                   # push to CTFd
+mctf platform sync                   # push new challenges to CTFd (--update for changed ones)
 ```
 
 Run `mctf --help` for the full command set, or see
@@ -81,12 +90,15 @@ Run `mctf --help` for the full command set, or see
 - A built-in instancer (CLI + HTTP daemon) for per-team challenge instances, or
   drive the dedicated [MCTF Instancer](https://github.com/MicroClub-USTHB/mctf-instancer)
   service by setting `instancer.url` — the CLI then manages it over its admin API.
+- `mctf instance export` copies the instanced challenges into the MCTF Instancer, and
+  `mctf instance link` ties per-team flags to their CTFd challenges. Setup guide:
+  [`docs/spec/instancer.md`](docs/spec/instancer.md).
 
 **Operate**
 - `mctf platform sync|unsync|configure` — CTFd, rCTF or a generic signed webhook for custom scoreboards. See
   [`docs/spec/platforms.md`](docs/spec/platforms.md).
-- `mctf monitoring up` — a Prometheus + Grafana + cAdvisor stack with scrape
-  config generated from your challenges.
+- `mctf monitoring up` — a Prometheus + Grafana + cAdvisor stack with CPU and
+  memory metrics for every container.
 - `mctf infra plan|apply|destroy` — provision the event server (Hetzner or
   DigitalOcean VPS, firewall, docker preinstalled) with Terraform.
 - `mctf doctor` — preflight the repo and host; `mctf list|info|status|event` for
@@ -127,7 +139,7 @@ change.
 - **[Commands](docs/commands.md)** — the full command reference.
 - **[Architecture](docs/spec/architecture.md)** — how the packages fit together.
 - **[Repository layout](docs/spec/repository-layout.md)** · **[Categories](docs/spec/categories.md)** · **[Challenge manifest](docs/spec/challenge-manifest.md)** · **[Derived files](docs/spec/derived-files.md)** · **[Validation](docs/spec/validation.md)**
-- **[Platforms](docs/spec/platforms.md)** · **[Monitoring](docs/spec/monitoring.md)** · **[Infrastructure](docs/spec/infra.md)** · **[Plugins](docs/spec/plugins.md)** · **[Releasing](docs/RELEASING.md)**
+- **[Platforms](docs/spec/platforms.md)** · **[Per-team instances](docs/spec/instancer.md)** · **[Monitoring](docs/spec/monitoring.md)** · **[Infrastructure](docs/spec/infra.md)** · **[Plugins](docs/spec/plugins.md)** · **[Releasing](docs/RELEASING.md)**
 - **[CHANGELOG](docs/spec/CHANGELOG.md)** · **[Backlog](docs/BACKLOG.md)**
 
 ## Contributing
