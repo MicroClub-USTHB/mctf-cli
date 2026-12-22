@@ -59,6 +59,8 @@ def parse_toml(path: Path) -> dict:
             ]
         elif v.lstrip("-").isdigit():
             v = int(v)
+        elif v in ("true", "false"):
+            v = v == "true"
         section[k] = v
     return out
 
