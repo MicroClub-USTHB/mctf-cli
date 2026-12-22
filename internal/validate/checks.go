@@ -10,6 +10,7 @@ import (
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/generate"
 )
 
 var slugCharsetRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
@@ -176,6 +177,16 @@ func checkOne(r *Report, cfg *config.Config, cats map[string]CategoryInfo, c *ch
 		}
 	}
 
+	// W013 — platforms take a flat list of files, so a subdirectory of
+	// assets/ never reaches the players.
+	entries, _ := os.ReadDir(c.AssetsDir)
+	for _, e := range entries {
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && !isEmptyDir(filepath.Join(c.AssetsDir, e.Name())) {
+			r.Warnf("W013", relTo(eventRoot, filepath.Join(c.AssetsDir, e.Name())),
+				"subdirectories of assets/ are not uploaded — move the files up or ship an archive")
+		}
+	}
+
 	// W012 — schema field omitted from manifest (defaults to 1).
 	if c.SchemaOmitted {
 		r.Warnf("W012", manifestPath,
@@ -203,9 +214,10 @@ func checkOne(r *Report, cfg *config.Config, cats map[string]CategoryInfo, c *ch
 		}
 	}
 
-	// SEC001 — image-leak guard: static flag value found in challenge/src/
+	// SEC001 — image-leak guard: static flag value found in challenge/src/.
+	// A static challenge has no image to leak it.
 	for _, f := range m.Challenge.Flags {
-		if f.Flag == "" {
+		if f.Flag == "" || archetype == challenge.ArchetypeStatic {
 			continue
 		}
 		if hits := scanForFlag(filepath.Join(c.ChallengeDir, "src"), f.Flag); len(hits) > 0 {
@@ -335,15 +347,34 @@ func fileExistsNonEmpty(path string) bool {
 	return fi.Size() > 0
 }
 
-// checkUniqueness runs the event-wide cross checks (U001/U002/U003).
+// checkUniqueness runs the event-wide cross checks (U001/U002/U003/U005).
 func checkUniqueness(r *Report, challs []*challenge.Challenge) {
 	seenPort := map[int]string{} // port -> first challenge slug
 	seenSubdomain := map[string]string{}
 	seenFlag := map[string]string{}
+	seenName := map[string]string{} // "<category>/<name>" -> first challenge
+	seenInstance := map[string]string{}
 
 	for _, c := range challs {
 		key := c.CategoryDir + "/" + c.Slug
 		m := c.Manifest
+		// The platform finds a challenge by category and name, so with a
+		// duplicate one of the two would overwrite the other.
+		name := strings.ToLower(m.Challenge.Category + "/" + m.Challenge.Name)
+		if other, ok := seenName[name]; ok {
+			r.Errorf("U005", c.ManifestPath(), "challenge.name %q also used by %s", m.Challenge.Name, other)
+		} else {
+			seenName[name] = key
+			// The instancer id comes from the name, whatever the category.
+			if c.Archetype == challenge.ArchetypeInstanced {
+				id := generate.InstanceID(c)
+				if other, ok := seenInstance[id]; ok {
+					r.Errorf("U005", c.ManifestPath(), "instancer id %q (from challenge.name) also used by %s", id, other)
+				} else {
+					seenInstance[id] = key
+				}
+			}
+		}
 		if m.Deploy != nil {
 			if m.Deploy.Port != nil {
 				if other, ok := seenPort[*m.Deploy.Port]; ok {
