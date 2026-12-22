@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" alt="mctf-cli: capture the flag, as code" width="420">
+  </picture>
+</p>
+
 # MCTF CLI
 
 > **Modern CTF Framework** — an opinionated, end-to-end CLI for running CTF
