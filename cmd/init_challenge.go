@@ -74,6 +74,15 @@ var initChallengeCmd = &cobra.Command{
 			Difficulty: flagInitChallengeDifficulty,
 			Archetype:  flagInitChallengeArchetype,
 		}
+		if vars.Archetype == "service" {
+			challs, err := discoverLenient(flagDir, cfg)
+			if err != nil {
+				return err
+			}
+			if vars.Port, err = freeServicePort(category, cats[category].Range, challs); err != nil {
+				return err
+			}
+		}
 		opts := scaffold.ChallengeOptions{
 			EventRoot:     flagDir,
 			ChallengesDir: cfg.ChallengesDir,
@@ -98,6 +107,26 @@ var initChallengeCmd = &cobra.Command{
 		fmt.Printf("  mctf validate\n")
 		return nil
 	},
+}
+
+// freeServicePort returns the first port of the category's range that no
+// other challenge uses.
+func freeServicePort(category string, r validate.PortRange, challs []*challenge.Challenge) (int, error) {
+	if r.Min == 0 {
+		return 0, fmt.Errorf("category %q has no port range — set port_range on it in mctf.config.yml", category)
+	}
+	used := map[int]bool{}
+	for _, c := range challs {
+		if d := c.Manifest.Deploy; d != nil && d.Port != nil {
+			used[*d.Port] = true
+		}
+	}
+	for p := r.Min; p <= r.Max; p++ {
+		if !used[p] {
+			return p, nil
+		}
+	}
+	return 0, fmt.Errorf("every port of category %q (%d-%d) is taken", category, r.Min, r.Max)
 }
 
 func splitCategorySlug(s string) (category, slug string, ok bool) {
