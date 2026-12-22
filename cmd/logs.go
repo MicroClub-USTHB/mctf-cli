@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -14,6 +15,8 @@ import (
 	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/deploy"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/kubernetes"
+	"github.com/MicroClub-USTHB/mctf-cli/internal/validate"
 )
 
 var (
@@ -24,8 +27,8 @@ var (
 var logsCmd = &cobra.Command{
 	Use:   "logs <category>/<slug>",
 	Short: "Stream logs from a deployed challenge's compose project",
-	Long: "Thin wrapper around `docker compose logs` for the project that\n" +
-		"`mctf deploy` brought up.\n\n" +
+	Long: "Shows the logs of what `mctf deploy` brought up, on the local\n" +
+		"docker, the ssh host or the kubernetes cluster (deploy.mode).\n\n" +
 		"Examples:\n" +
 		"  mctf logs misc/welcome\n" +
 		"  mctf logs misc/welcome -f\n" +
@@ -41,7 +44,7 @@ var logsCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		challs, _, err := challenge.Discover(flagDir, cfg.ChallengesDir)
+		challs, err := discoverLenient(flagDir, cfg)
 		if err != nil {
 			return err
 		}
@@ -64,22 +67,15 @@ var logsCmd = &cobra.Command{
 		}
 
 		project := deploy.ProjectName(cfg, found)
-		composeFile := found.ChallengeDir + "/docker-compose.yml"
-
-		dockerArgs := []string{"compose", "-p", project, "-f", composeFile, "logs"}
-		if flagLogsFollow {
-			dockerArgs = append(dockerArgs, "-f")
-		}
-		if flagLogsTail > 0 {
-			dockerArgs = append(dockerArgs, "--tail", strconv.Itoa(flagLogsTail))
-		}
-
-		// Forward SIGINT/SIGTERM to the docker subprocess so Ctrl-C
-		// doesn't drop a stray dockerd-managed `compose logs -f`.
-		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		// Forward SIGINT/SIGTERM to the subprocess so Ctrl-C doesn't
+		// leave a stray `logs -f` behind.
+		ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 		defer cancel()
 
-		c := exec.CommandContext(ctx, "docker", dockerArgs...)
+		c, err := logsCommand(ctx, cfg, project)
+		if err != nil {
+			return err
+		}
 		c.Stdout = os.Stdout
 		c.Stderr = os.Stderr
 		c.Stdin = os.Stdin
@@ -92,6 +88,32 @@ var logsCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// logsCommand reads the logs where deploy.mode runs the project. Compose
+// finds a running project by name, so it needs no compose file.
+func logsCommand(ctx context.Context, cfg *config.Config, project string) (*exec.Cmd, error) {
+	mode, err := deployMode(cfg, "")
+	if err != nil {
+		return nil, err
+	}
+	var opts []string
+	if flagLogsFollow {
+		opts = append(opts, "-f")
+	}
+	if flagLogsTail > 0 {
+		opts = append(opts, "--tail", strconv.Itoa(flagLogsTail))
+	}
+	if mode == "kubernetes" {
+		kubeconfig, ns := kubeTarget(cfg)
+		args := append([]string{"logs", "-n", ns, "deployment/" + validate.K8sName(project)}, opts...)
+		return kubernetes.Command(ctx, kubeconfig, args...), nil
+	}
+	args := append([]string{"compose", "-p", project, "logs"}, opts...)
+	if mode == "ssh" {
+		return deploy.NewSSHRunner(cfg.Deploy.SSH, false).Command(ctx, "docker "+strings.Join(args, " "))
+	}
+	return exec.CommandContext(ctx, "docker", args...), nil
 }
 
 func init() {

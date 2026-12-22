@@ -187,3 +187,40 @@ func byChallenge(rows []Row) map[string]Row {
 	}
 	return out
 }
+
+func TestWorst(t *testing.T) {
+	up := composeContainer{Name: "up", State: "running", Status: "Up 1m (healthy)"}
+	sick := composeContainer{Name: "sick", State: "running", Status: "Up 1m (unhealthy)"}
+	dead := composeContainer{Name: "dead", State: "exited", Status: "Exited (1) 1m ago"}
+	done := composeContainer{Name: "done", State: "exited", Status: "Exited (0) 1m ago"}
+	for _, tt := range []struct {
+		in   []composeContainer
+		want string
+	}{
+		{[]composeContainer{up, dead, sick}, "dead"},
+		{[]composeContainer{up, sick}, "sick"},
+		{[]composeContainer{done, up}, "up"},
+	} {
+		if got := worst(tt.in).Name; got != tt.want {
+			t.Errorf("worst(%v) = %s, want %s", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestSnapshots(t *testing.T) {
+	d, err := NewDockerSnapshot([]byte("mctf-e-web-a|a-app-1|running|img|Up 2 hours\nmctf-e-web-a|a-db-1|exited|pg|Exited (1) now\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := d.Inspect(context.Background(), "mctf-e-web-a", ""); len(got) != 2 || got[1].State != "exited" {
+		t.Errorf("docker = %+v", got)
+	}
+	k, err := NewKubeSnapshot([]byte(`{"items":[{"metadata":{"name":"mctf-e-web-a-b"},"spec":{"template":{"spec":{"containers":[{"image":"i"}]}}},"status":{"readyReplicas":1}}]}`),
+		func(p string) string { return strings.ReplaceAll(p, "_", "-") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := k.Inspect(context.Background(), "mctf-e-web-a_b", ""); len(got) != 1 || got[0].State != "running" || got[0].Image != "i" {
+		t.Errorf("kube = %+v", got)
+	}
+}

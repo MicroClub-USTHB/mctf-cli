@@ -1,5 +1,5 @@
 // Package status reports the runtime state of an event's deployable
-// challenges by interrogating `docker compose ps --format json`.
+// challenges, on the local docker, a remote one (ssh) or a cluster.
 //
 // Static challenges report state="static" (no runtime). Instanced
 // challenges report state="instanced" (per-team, instancer-managed).
@@ -62,7 +62,7 @@ func (DockerInspector) Inspect(ctx context.Context, project, composeFile string)
 	if _, err := exec.LookPath("docker"); err != nil {
 		return nil, fmt.Errorf("docker not in $PATH")
 	}
-	cmd := exec.CommandContext(ctx, "docker", "compose", "-p", project, "-f", composeFile, "ps", "--format", "json")
+	cmd := exec.CommandContext(ctx, "docker", "compose", "-p", project, "-f", composeFile, "ps", "-a", "--format", "json")
 	out, err := cmd.Output()
 	if err != nil {
 		// `docker compose ps` for a missing project returns success +
@@ -137,8 +137,11 @@ func Run(ctx context.Context, cfg *config.Config, challs []*challenge.Challenge,
 			} else if len(containers) == 0 {
 				row.State = "not deployed"
 			} else {
-				cn := containers[0]
+				cn := worst(containers)
 				row.State = cn.State
+				if row.State == "running" && strings.Contains(cn.Status, "(unhealthy)") {
+					row.State = "unhealthy"
+				}
 				row.Container = cn.Name
 				row.Image = cn.Image
 				row.Uptime = parseUptime(cn.Status)
@@ -148,6 +151,31 @@ func Run(ctx context.Context, cfg *config.Config, challs []*challenge.Challenge,
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Challenge < rows[j].Challenge })
 	return rows, nil
+}
+
+// worst picks the container that decides the challenge's state: one that
+// is down, else one that is unhealthy, else the first. A challenge with a
+// crashed database is not "running". A one-shot container that ended with
+// code 0 (a migration, for example) did its job.
+func worst(cs []composeContainer) composeContainer {
+	rank := func(c composeContainer) int {
+		switch {
+		case strings.HasPrefix(c.Status, "Exited (0)"):
+			return 0
+		case c.State != "running":
+			return 3
+		case strings.Contains(c.Status, "(unhealthy)"):
+			return 2
+		}
+		return 1
+	}
+	w := cs[0]
+	for _, c := range cs[1:] {
+		if rank(c) > rank(w) {
+			w = c
+		}
+	}
+	return w
 }
 
 // parseUptime extracts a friendly uptime from a compose status line
