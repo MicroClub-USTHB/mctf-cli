@@ -24,6 +24,6 @@ tags:
 hints:
   - content: Explore builtins and subclasses accessible from object.
     cost: 0
-connection_info: ctf.example.com:16000
+connection_info: nc pyjail.ctf.example.com 16000
 files: []
 state: visible

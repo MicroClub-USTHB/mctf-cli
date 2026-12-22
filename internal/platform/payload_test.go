@@ -33,47 +33,27 @@ func TestResolveScoring_OverrideWins(t *testing.T) {
 	}
 }
 
+// The rules are tested in internal/connection; this pins that sync
+// payloads use them.
 func TestConnectionInfo(t *testing.T) {
-	port := func(p int) *int { return &p }
-	domainCfg := &config.Config{Event: config.Event{Domain: "mctf.example"}}
-	service := func(d challenge.DeployBlock) *challenge.Challenge {
-		return &challenge.Challenge{
-			Archetype: challenge.ArchetypeService,
-			Manifest: challenge.Manifest{
-				Challenge: challenge.ChallengeBlock{NeedDeploy: true},
-				Deploy:    &d,
-			},
-		}
-	}
-	instanced := &challenge.Challenge{
-		Archetype: challenge.ArchetypeInstanced,
+	port := 10500
+	c := &challenge.Challenge{
+		Archetype: challenge.ArchetypeService,
 		Manifest: challenge.Manifest{
 			Challenge: challenge.ChallengeBlock{NeedDeploy: true},
-			Deploy:    &challenge.DeployBlock{Subdomain: "inst"},
+			Deploy:    &challenge.DeployBlock{Subdomain: "web1", Port: &port},
 		},
 	}
-
-	cases := []struct {
-		name string
-		cfg  *config.Config
-		c    *challenge.Challenge
-		want string
-	}{
-		{"static", domainCfg, &challenge.Challenge{Archetype: challenge.ArchetypeStatic}, ""},
-		{"instanced explicit url", &config.Config{Instancer: &config.Instancer{URL: "https://inst.example"}}, instanced, "https://inst.example"},
-		{"instanced from domain", domainCfg, instanced, "https://instancer.mctf.example"},
-		{"service https", domainCfg, service(challenge.DeployBlock{Subdomain: "web1"}), "https://web1.mctf.example"},
-		{"service no ssl", domainCfg, service(challenge.DeployBlock{Subdomain: "web1", NoSSL: true}), "http://web1.mctf.example"},
-		{"tcp", domainCfg, service(challenge.DeployBlock{Subdomain: "web1", TCP: true, Port: port(31337)}), "nc web1.mctf.example 31337"},
-		{"tcp no port", domainCfg, service(challenge.DeployBlock{Subdomain: "web1", TCP: true}), ""},
-		{"explicit port", domainCfg, service(challenge.DeployBlock{Subdomain: "web1", Port: port(8443)}), "https://web1.mctf.example:8443"},
+	cfg := &config.Config{
+		Event:  config.Event{Domain: "mctf.example"},
+		Deploy: &config.Deploy{Mode: "docker", Docker: &config.DockerDeploy{Ingress: "traefik"}},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := ConnectionInfo(tc.cfg, tc.c); got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
-			}
-		})
+	if got := ConnectionInfo(cfg, c); got != "https://web1.mctf.example" {
+		t.Errorf("behind traefik: got %q", got)
+	}
+	cfg.Deploy.Docker.Ingress = "none"
+	if got := ConnectionInfo(cfg, c); got != "http://web1.mctf.example:10500" {
+		t.Errorf("direct port: got %q", got)
 	}
 }
 

@@ -104,7 +104,7 @@ func TestRun_ServiceQueriesInspector(t *testing.T) {
 	if r.Uptime != "5 minutes" {
 		t.Errorf("uptime = %q", r.Uptime)
 	}
-	if r.URL != "https://welcome.ctf.example.com:14000" {
+	if r.URL != "http://welcome.ctf.example.com:14000" {
 		t.Errorf("url = %q", r.URL)
 	}
 }

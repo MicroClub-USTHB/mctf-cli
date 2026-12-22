@@ -228,6 +228,8 @@ func (r *recRunner) Up(_ context.Context, u Unit) error {
 	r.upOrder = append(r.upOrder, u.Challenge)
 	return nil
 }
+func (r *recRunner) Remove(context.Context, string) error { return nil }
+
 func (r *recRunner) Down(_ context.Context, u Unit, _ bool) error {
 	r.downOrder = append(r.downOrder, u.Challenge)
 	return nil
@@ -284,5 +286,16 @@ func TestEnvForUnit(t *testing.T) {
 	static := newChall(t, root, "misc", "stat", challenge.ArchetypeStatic, false, 0, 0)
 	if env := envForUnit(static); env != nil {
 		t.Errorf("expected nil env for static challenge, got %v", env)
+	}
+}
+
+func TestUpArgs_Wait(t *testing.T) {
+	u := Unit{ProjectName: "p", ComposeFile: "f"}
+	if got := strings.Join(UpArgs(u), " "); strings.Contains(got, "--wait") {
+		t.Errorf("unexpected --wait: %s", got)
+	}
+	u.Wait = true
+	if got := strings.Join(UpArgs(u), " "); !strings.HasSuffix(got, "up -d --wait") {
+		t.Errorf("want --wait: %s", got)
 	}
 }

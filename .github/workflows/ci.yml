@@ -23,7 +23,7 @@ jobs:
           version: v2.15.0
           # Build golangci-lint with the runner's Go toolchain: the prebuilt
           # binary is compiled with an older Go and refuses to lint a module
-          # whose go directive is newer (go.mod requires 1.27.4).
+          # whose go directive is newer (go.mod requires 1.27.5).
           install-mode: goinstall
 
   go:

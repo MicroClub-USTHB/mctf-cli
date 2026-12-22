@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 // DockerRunner shells out to `docker compose`.
@@ -40,6 +41,24 @@ func (d *DockerRunner) Down(ctx context.Context, u Unit, volumes bool) error {
 	return cmd.Run()
 }
 
+// Remove force-removes the project's containers, if it has any.
+func (d *DockerRunner) Remove(ctx context.Context, project string) error {
+	list := exec.CommandContext(ctx, "docker", "ps", "-aq", "--filter", projectFilter(project))
+	list.Stderr = d.Stderr
+	out, err := list.Output()
+	if err != nil {
+		return fmt.Errorf("list containers of %s: %w", project, err)
+	}
+	ids := strings.Fields(string(out))
+	if len(ids) == 0 {
+		return nil
+	}
+	rm := exec.CommandContext(ctx, "docker", append([]string{"rm", "-f"}, ids...)...)
+	rm.Stdout = d.Stdout
+	rm.Stderr = d.Stderr
+	return rm.Run()
+}
+
 func mergeEnv(extra map[string]string) []string {
 	env := os.Environ()
 	env = append(env, EnvSlice(extra)...)
@@ -63,5 +82,11 @@ func (d *DryRunner) Up(_ context.Context, u Unit) error {
 // Down prints the would-be `docker compose down` invocation.
 func (d *DryRunner) Down(_ context.Context, u Unit, volumes bool) error {
 	fmt.Fprintf(d.Stdout, "(cd %s; %s)\n", u.Cwd, CommandPreview(DownArgs(u, volumes), u.Env))
+	return nil
+}
+
+// Remove prints the would-be container removal.
+func (d *DryRunner) Remove(_ context.Context, project string) error {
+	fmt.Fprintf(d.Stdout, "(%s)\n", removeScript(project))
 	return nil
 }
