@@ -66,7 +66,7 @@ func (r *Reaper) Tick(ctx context.Context) {
 			err := cleaner.RemoveNetwork(cleanupCtx, inst.ID)
 			cancel()
 			if err != nil {
-				r.logf("reaper: %s — orphan network cleanup failed: %v\n", inst.ID, err)
+				r.logf("reaper: %s — orphan cleanup failed: %v\n", inst.ID, err)
 				continue
 			}
 
@@ -75,10 +75,10 @@ func (r *Reaper) Tick(ctx context.Context) {
 				continue
 			}
 
-			r.logf("reaper: reaped orphan %s (network removed)\n", inst.ID)
+			r.logf("reaper: reaped orphan %s (containers and network removed)\n", inst.ID)
 			continue
 		}
-		spec := SpawnSpec{ID: inst.ID, ComposeFile: c.ChallengeDir + "/docker-compose.yml"}
+		spec := SpecFor(inst, c.ChallengeDir+"/docker-compose.yml")
 		downCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		err := r.Runner.Down(downCtx, spec, false)
 		cancel()

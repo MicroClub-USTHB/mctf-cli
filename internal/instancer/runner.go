@@ -133,8 +133,23 @@ func (d *DockerRunner) removeNetwork(ctx context.Context, id string) error {
 	return nil
 }
 
-// RemoveNetwork removes the dedicated network for an instance.
+// RemoveNetwork removes the dedicated network for an instance whose
+// compose file is gone, along with the containers still attached to it:
+// docker refuses to remove a network in use, and they would otherwise
+// run forever.
 func (d *DockerRunner) RemoveNetwork(ctx context.Context, id string) error {
+	out, err := d.runCommand(ctx,
+		[]string{"ps", "-aq", "--filter", "label=com.docker.compose.project=" + ProjectName(id)},
+		"", os.Environ(), nil, d.Stderr)
+	if err != nil {
+		return fmt.Errorf("list instance containers: %w", err)
+	}
+	if ids := strings.Fields(string(out)); len(ids) > 0 {
+		if _, err := d.runCommand(ctx, append([]string{"rm", "-f", "-v"}, ids...),
+			"", os.Environ(), d.Stdout, d.Stderr); err != nil {
+			return fmt.Errorf("remove instance containers: %w", err)
+		}
+	}
 	return d.removeNetwork(ctx, id)
 }
 
@@ -289,7 +304,7 @@ func (d *DockerRunner) Up(ctx context.Context, s SpawnSpec) ([]string, error) {
 			cleanupCtx,
 			DestroyArgs(s, false, overrideFile),
 			filepath.Dir(s.ComposeFile),
-			os.Environ(),
+			append(os.Environ(), s.EnvSlice()...),
 			d.Stdout,
 			d.Stderr,
 		)
@@ -319,7 +334,7 @@ func (d *DockerRunner) Down(ctx context.Context, s SpawnSpec, volumes bool) erro
 		ctx,
 		DestroyArgs(s, volumes, overrideFile),
 		filepath.Dir(s.ComposeFile),
-		os.Environ(),
+		append(os.Environ(), s.EnvSlice()...),
 		d.Stdout,
 		d.Stderr,
 	)
@@ -347,7 +362,7 @@ func (d *DockerRunner) containerIDs(ctx context.Context, s SpawnSpec) ([]string,
 			"ps", "-q",
 		},
 		filepath.Dir(s.ComposeFile),
-		os.Environ(),
+		append(os.Environ(), s.EnvSlice()...),
 		d.Stdout,
 		d.Stderr,
 	)

@@ -29,6 +29,26 @@ type SpawnSpec struct {
 	Resources *challenge.Resources
 }
 
+// SpecFor rebuilds the spec of a running instance from its store record,
+// for teardown. Compose parses the file again on `down`, so it needs the
+// same variables as `up`: a required ${FLAG:?} would otherwise fail and
+// leave the instance running.
+func SpecFor(i Instance, composeFile string) SpawnSpec {
+	env := map[string]string{"INSTANCE_ID": i.ID, "TEAM_ID": i.TeamID, "FLAG": i.Flag}
+	for internal, host := range i.Ports {
+		env[fmt.Sprintf("PORT_%d", internal)] = fmt.Sprint(host)
+	}
+	return SpawnSpec{
+		ID:            i.ID,
+		ChallengeSlug: i.ChallengeSlug,
+		TeamID:        i.TeamID,
+		Cwd:           filepath.Dir(composeFile),
+		ComposeFile:   composeFile,
+		Env:           env,
+		Ports:         i.Ports,
+	}
+}
+
 // DefaultHostPortStart and DefaultHostPortEnd bound the host ports the
 // instancer allocates per-team instances from when no range is given.
 const (
