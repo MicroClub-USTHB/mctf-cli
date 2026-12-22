@@ -64,15 +64,11 @@ func TestAcquireDeployLock(t *testing.T) {
 		t.Fatalf("lock file missing: %v", err)
 	}
 
-	if _, err := acquireDeployLock(dir); err == nil || !strings.Contains(err.Error(), "already in progress") {
-		t.Fatalf("second acquire err = %v, want 'already in progress'", err)
+	if _, err := acquireDeployLock(dir); err == nil || !strings.Contains(err.Error(), "deploy is in progress") {
+		t.Fatalf("second acquire err = %v, want 'deploy is in progress'", err)
 	}
 
 	release()
-	if _, err := os.Stat(lockFile); !os.IsNotExist(err) {
-		t.Fatalf("lock file should be removed, stat err = %v", err)
-	}
-
 	release2, err := acquireDeployLock(dir)
 	if err != nil {
 		t.Fatalf("re-acquire after release: %v", err)

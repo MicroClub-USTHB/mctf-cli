@@ -27,6 +27,7 @@ import (
 )
 
 func TestIntegration_SSHRunner_UpAndDown(t *testing.T) {
+	isolateKnownHosts(t)
 	requireBin(t, "docker")
 	requireDockerDaemon(t)
 	requireBin(t, "ssh")
@@ -266,4 +267,23 @@ func mustRepoRel(t *testing.T) string {
 	}
 	t.Fatalf("could not locate go.mod above %s", dir)
 	return ""
+}
+
+// isolateKnownHosts puts ssh and scp wrappers first in PATH that keep
+// host keys in a temp file. The container gets a new key on every run, so
+// recording it in the developer's own known_hosts breaks the next one.
+func isolateKnownHosts(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, tool := range []string{"ssh", "scp"} {
+		real, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("%s not on PATH", tool)
+		}
+		script := fmt.Sprintf("#!/bin/sh\nexec %q -o UserKnownHostsFile=%q \"$@\"\n", real, filepath.Join(dir, "known_hosts"))
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }

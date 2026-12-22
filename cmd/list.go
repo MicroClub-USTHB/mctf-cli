@@ -36,7 +36,7 @@ var listCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		challs, _, err := challenge.Discover(flagDir, cfg.ChallengesDir)
+		challs, err := discoverLenient(flagDir, cfg)
 		if err != nil {
 			return err
 		}

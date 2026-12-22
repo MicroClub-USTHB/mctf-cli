@@ -20,14 +20,17 @@ func NewDockerRunner() *DockerRunner {
 	return &DockerRunner{Stdout: os.Stdout, Stderr: os.Stderr}
 }
 
-// Up runs `docker compose up -d` for the unit.
+// Up runs `docker compose up -d` for the unit, then its healthcheck.
 func (d *DockerRunner) Up(ctx context.Context, u Unit) error {
 	cmd := exec.CommandContext(ctx, "docker", UpArgs(u)...)
 	cmd.Dir = u.Cwd
 	cmd.Stdout = d.Stdout
 	cmd.Stderr = d.Stderr
 	cmd.Env = mergeEnv(u.Env)
-	return cmd.Run()
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	return probeLocal(ctx, u)
 }
 
 // Down runs `docker compose down` for the unit. volumes=true strips
@@ -76,6 +79,9 @@ func NewDryRunner() *DryRunner { return &DryRunner{Stdout: os.Stdout} }
 // Up prints the would-be `docker compose up -d` invocation.
 func (d *DryRunner) Up(_ context.Context, u Unit) error {
 	fmt.Fprintf(d.Stdout, "(cd %s; %s)\n", u.Cwd, CommandPreview(UpArgs(u), u.Env))
+	if t := probeTarget(u); t != "" {
+		fmt.Fprintf(d.Stdout, "(wait for %s)\n", t)
+	}
 	return nil
 }
 

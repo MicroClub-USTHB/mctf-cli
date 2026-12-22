@@ -182,7 +182,7 @@ func TestPlan_MissingComposeErrors(t *testing.T) {
 func TestUpArgs_Shape(t *testing.T) {
 	u := Unit{ProjectName: "mctf-evt-misc-welcome", ComposeFile: "/abs/docker-compose.yml"}
 	got := strings.Join(UpArgs(u), " ")
-	want := "compose -p mctf-evt-misc-welcome -f /abs/docker-compose.yml up -d"
+	want := "compose -p mctf-evt-misc-welcome -f /abs/docker-compose.yml up -d --wait --wait-timeout 180"
 	if got != want {
 		t.Errorf("UpArgs = %q, want %q", got, want)
 	}
@@ -249,15 +249,15 @@ func TestApplyDown_ReverseOrder(t *testing.T) {
 	}
 }
 
-func TestApplyUp_StopsOnError(t *testing.T) {
+func TestApplyUp_ContinuesPastFailure(t *testing.T) {
 	r := &recRunner{failOn: "b"}
 	plan := []Unit{{Challenge: "a"}, {Challenge: "b"}, {Challenge: "c"}}
 	err := ApplyUp(context.Background(), r, plan)
 	if err == nil || !strings.Contains(err.Error(), "b") {
 		t.Errorf("expected error mentioning b, got %v", err)
 	}
-	if len(r.upOrder) != 1 || r.upOrder[0] != "a" {
-		t.Errorf("expected only 'a' to have run, got %v", r.upOrder)
+	if fmt.Sprint(r.upOrder) != "[a c]" {
+		t.Errorf("one broken challenge must not block the others, got %v", r.upOrder)
 	}
 }
 
@@ -289,13 +289,13 @@ func TestEnvForUnit(t *testing.T) {
 	}
 }
 
-func TestUpArgs_Wait(t *testing.T) {
-	u := Unit{ProjectName: "p", ComposeFile: "f"}
-	if got := strings.Join(UpArgs(u), " "); strings.Contains(got, "--wait") {
-		t.Errorf("unexpected --wait: %s", got)
+func TestUpArgs_BuildOnlyWithoutRegistry(t *testing.T) {
+	u := Unit{ProjectName: "p", ComposeFile: "c.yml"}
+	if got := strings.Join(UpArgs(u), " "); !strings.HasSuffix(got, "up -d --wait --wait-timeout 180") {
+		t.Errorf("UpArgs = %q", got)
 	}
-	u.Wait = true
-	if got := strings.Join(UpArgs(u), " "); !strings.HasSuffix(got, "up -d --wait") {
-		t.Errorf("want --wait: %s", got)
+	u.Build = true
+	if got := strings.Join(UpArgs(u), " "); !strings.HasSuffix(got, "up -d --wait --wait-timeout 180 --build") {
+		t.Errorf("UpArgs = %q, sources edited since the last deploy would not be rebuilt", got)
 	}
 }

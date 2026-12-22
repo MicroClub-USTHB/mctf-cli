@@ -9,7 +9,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/MicroClub-USTHB/mctf-cli/internal/build"
-	"github.com/MicroClub-USTHB/mctf-cli/internal/challenge"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/config"
 	"github.com/MicroClub-USTHB/mctf-cli/internal/plugin"
 )
@@ -49,7 +48,7 @@ var buildCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		challs, _, err := challenge.Discover(flagDir, cfg.ChallengesDir)
+		challs, err := discoverStrict(flagDir, cfg, flagBuildCat, flagBuildSlug)
 		if err != nil {
 			return err
 		}
