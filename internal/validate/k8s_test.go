@@ -103,7 +103,7 @@ func TestK8sResourceName(t *testing.T) {
 	if got := K8sResourceName("MCTF-5-0", "Pwn", "Memory-Safe"); got != "mctf-mctf-5-0-pwn-memory-safe" {
 		t.Errorf("got %q, want %q", got, "mctf-mctf-5-0-pwn-memory-safe")
 	}
-	if got := K8sResourceName("mctf-5-0", "crypto", "Tji_karta"); got != "mctf-mctf-5-0-crypto-tji_karta" {
-		t.Errorf("got %q, want %q", got, "mctf-mctf-5-0-crypto-tji_karta")
+	if got := K8sResourceName("mctf-5-0", "crypto", "Tji_karta"); got != "mctf-mctf-5-0-crypto-tji-karta" {
+		t.Errorf("got %q, want %q", got, "mctf-mctf-5-0-crypto-tji-karta")
 	}
 }

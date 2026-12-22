@@ -69,7 +69,7 @@ func TestCheckKubernetes_K001_TCPWithoutPort(t *testing.T) {
 
 func TestCheckKubernetes_K002_BadName(t *testing.T) {
 	root := t.TempDir()
-	c := tcpChall(t, root, "pwn", "My_Chall", 11001)
+	c := tcpChall(t, root, "pwn", "my.chall", 11001)
 	r := &Report{}
 	checkKubernetes(r, k8sCfg(nil), root, []*challenge.Challenge{c})
 	got := rulesOf(r)

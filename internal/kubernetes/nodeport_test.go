@@ -116,9 +116,19 @@ func TestPlan_NodePortErrors(t *testing.T) {
 			wantErr: "max 63",
 		},
 		{
+			name: "names equal once _ becomes -",
+			challs: func() []*challenge.Challenge {
+				return []*challenge.Challenge{
+					newServiceChall(t, root, "web", "a_b", 10001, 80, "x"),
+					newServiceChall(t, root, "web", "a-b", 10002, 80, "y"),
+				}
+			},
+			wantErr: "already used by web/a_b",
+		},
+		{
 			name: "name not DNS-1123",
 			challs: func() []*challenge.Challenge {
-				return []*challenge.Challenge{newServiceChall(t, root, "web", "Bad_Slug", 10001, 80, "z")}
+				return []*challenge.Challenge{newServiceChall(t, root, "web", "bad.slug", 10001, 80, "z")}
 			},
 			wantErr: "DNS-1123",
 		},

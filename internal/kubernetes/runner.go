@@ -111,6 +111,12 @@ func (r *KubeRunner) Down(ctx context.Context, u KubeUnit) error {
 	)
 }
 
+// Command builds a kubectl process for callers that handle its output
+// themselves.
+func Command(ctx context.Context, kubeconfig string, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, "kubectl", kubectlArgs(kubeconfig, args...)...)
+}
+
 func (r *KubeRunner) kubectl(ctx context.Context, stdin []byte, args ...string) error {
 	cmd := exec.CommandContext(ctx, "kubectl", kubectlArgs(r.Kubeconfig, args...)...)
 	cmd.Stdout = r.Stdout

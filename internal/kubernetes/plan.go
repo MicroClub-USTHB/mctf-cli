@@ -72,6 +72,7 @@ func Plan(cfg *config.Config, challs []*challenge.Challenge, opts Options) ([]Ku
 
 	var out []KubeUnit
 	seenNodePort := map[int]string{}
+	seenName := map[string]string{}
 	for _, c := range challs {
 		if !c.Manifest.Challenge.NeedDeploy {
 			continue
@@ -102,6 +103,11 @@ func Plan(cfg *config.Config, challs []*challenge.Challenge, opts Options) ([]Ku
 		if err := validate.CheckK8sName(name); err != nil {
 			return nil, fmt.Errorf("%s/%s: %w", c.CategoryDir, c.Slug, err)
 		}
+
+		if other, dup := seenName[name]; dup {
+			return nil, fmt.Errorf("%s/%s: resource name %q is already used by %s", c.CategoryDir, c.Slug, name, other)
+		}
+		seenName[name] = c.CategoryDir + "/" + c.Slug
 
 		var nodePort int
 		if d.TCP {
@@ -145,11 +151,13 @@ func Plan(cfg *config.Config, challs []*challenge.Challenge, opts Options) ([]Ku
 type composeDoc struct {
 	Services map[string]struct {
 		Image string `json:"image"`
+		Build any    `json:"build"`
 	} `json:"services"`
 }
 
 // resolveImage returns the container image for the challenge. It first
-// inspects the docker-compose.yml image: field; if absent it falls back
+// inspects the docker-compose.yml image: field; if absent, or if the
+// service is built and a registry is configured, it falls back
 // to <registry>/<event>-<cat>-<slug>:<tag> (matching mctf build naming).
 // The tag is the commit SHA when known: with a fixed :latest the
 // Deployment spec never changes, so a rebuilt image is never rolled out.
@@ -159,15 +167,16 @@ func resolveImage(c *challenge.Challenge, cfg *config.Config, registry, tag stri
 		if jsonBytes, err := yaml.YAMLToJSON(data); err == nil {
 			var doc composeDoc
 			if yaml.Unmarshal(jsonBytes, &doc) == nil {
-				// Use the first service's image, alphabetical order.
-				names := make([]string, 0, len(doc.Services))
-				for n := range doc.Services {
-					names = append(names, n)
+				// One pod has one container here. Picking a service would
+				// deploy half a challenge, or just its database.
+				if len(doc.Services) > 1 {
+					return "", fmt.Errorf("docker-compose.yml has %d services, but kubernetes mode runs a single container per challenge", len(doc.Services))
 				}
-				sort.Strings(names)
-				for _, n := range names {
-					if img := doc.Services[n].Image; img != "" {
-						return img, nil
+				for _, s := range doc.Services {
+					// With a registry, a built service runs the image that
+					// `mctf build` pushed; its image: is only a local name.
+					if s.Image != "" && (s.Build == nil || registry == "") {
+						return s.Image, nil
 					}
 				}
 			}
